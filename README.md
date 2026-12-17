@@ -1,13 +1,13 @@
 # Twitter/X Media Downloader
 
-Current version: **0.3.19**. A single-file Tampermonkey userscript for saving
+Current version: **0.3.20**. A single-file Tampermonkey userscript for saving
 Twitter/X images, videos and real GIFs, with filenames and download history.
 
 ## Install or update
 
 Replace the complete contents of the existing Tampermonkey script with
 `script.js`, save, and refresh existing Twitter/X tabs. Hover the GIF button
-to confirm the running version is v0.3.19. Keep only one copy enabled.
+to confirm the running version is v0.3.20. Keep only one copy enabled.
 
 The script places both controls in the post action bar and restores them
 when X rebuilds it. On videos with a source credit, the controls use the
@@ -18,6 +18,13 @@ repository’s `script.js` for updates.
 
 - Download saves photos, ordinary video as MP4 and animated posts as real GIFs.
   Use the separate GIF button to convert an ordinary video locally.
+- GIF downloads and video-to-GIF conversions default to one item. Open the
+  desired item in the media viewer or play it in the post before clicking.
+  If several candidates remain, the script asks you to select one.
+- Turn on **Download all items in the post when saving GIFs** in Settings →
+  GIF options to restore batch behavior. Download saves the entire mixed
+  gallery and the GIF button converts all regular videos in the post.
+  Per-photo buttons and ordinary galleries without GIFs keep their usual behavior.
 - The default clip limit is **15 seconds**. Choose 1–120 whole seconds in
   Settings → GIF options or change the limit in the trim editor. The editor
   opens when the decoded video exceeds the limit. Enable the short-video
@@ -99,6 +106,11 @@ their display time. A high sampling rate cannot restore missing source frames.
   differencing. Flat areas may reuse similar displayed colors. Exact, light
   and strong tolerance modes are available. Unchanged pixels become transparent
   and only changed rectangles are written.
+- For each changed rectangle, the encoder compares the actual sizes of
+  equivalent representations, including the cost of any local color table.
+  It can redraw identical pixels to keep long runs together or renumber used
+  colors for shorter LZW codes. This step preserves displayed pixels and timing.
+  Savings depend on the content and encoding can take longer.
 - **Automatic dithering** samples smooth gradients and palette demand once per
   profile. Force ordered dithering on for banding, or off for cleaner flat areas.
   Previous explicit dither and tolerance settings are carried over.
@@ -144,7 +156,7 @@ The local `.codegraph/` index is excluded from Git.
 
 ## 中文说明
 
-当前版本 **0.3.19**。用 `script.js` 完整替换旧版油猴脚本并保存，刷新 X 后悬停在
+当前版本 **0.3.20**。用 `script.js` 完整替换旧版油猴脚本并保存，刷新 X 后悬停在
 GIF 按钮上核对版本，确保只启用一份脚本。
 
 文件大小选择框和 GIF 裁剪窗口会在浏览器可见区域内居中显示。
@@ -152,6 +164,12 @@ GIF 按钮上核对版本，确保只启用一份脚本。
 视频带有来源署名时，两个入口均使用当前帖子的链接。
 
 普通下载保留视频的 MP4 格式。点击“转 GIF”可将普通视频转换成动图。
+默认只保存当前打开或播放的动图，转 GIF 时也只处理当前视频。若有多个候选项且无法区分，
+请单独打开目标动图或视频，或只播放其中一条，再点击下载。
+在“下载设置 → GIF 选项”勾选“下载 GIF 时，下载当前帖子中的全部媒体”并保存，可恢复批量下载。
+开启后，普通下载会保存混合帖中的全部媒体，“转 GIF”会处理帖中所有普通视频。
+单张图片按钮以及不含动图的普通图集和视频下载方式保持不变。
+
 在“下载设置 → GIF 选项”或剪辑器右上角设置时长上限，默认 15 秒，可选 1–120 秒。
 红色播放线只能在入点和出点之间移动。拖动黄色把手、修改入点和出点时间或移动整个选区，可改变预览范围。
 超过上限的素材自动进入剪辑器。勾选“短视频也打开剪辑窗口”可精确选择短片的入点和出点。
@@ -167,6 +185,8 @@ GIF 按钮上核对版本，确保只启用一份脚本。
 超限时先降低分辨率，再降低帧率。仍无法满足时会提示缩短片段或提高目标。
 未经过剪辑确认的下载和直转仍保留 10 MiB 选档提示。完整视频源和 GIF 成品各有 100 MiB 保护上限。
 原生 GIF 保留原始字节，原动图独立适用原有时长规则。
+从视频生成 GIF 时，脚本逐帧比较透明差分、重写相同像素和精简色表等编码结果，
+计入色表开销后保留更小的版本。这一步保持显示像素、帧数和时长，节省的空间因画面而异，编码可能稍慢。
 
 开发验收需要 Node.js 20 以上版本和 Edge、Chrome 或 Chromium。首次在干净的仓库中运行
 `npm ci` 安装测试依赖，之后执行 `npm run verify` 即可完成语法、单元和离线浏览器检查。

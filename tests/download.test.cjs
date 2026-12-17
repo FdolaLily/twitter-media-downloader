@@ -116,8 +116,9 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         await store.init();
         assert.equal(store.gifSettings.dither, true);
         assert.equal(store.gifSettings.compression, 'strong');
+        assert.equal(store.gifSettings.downloadAll, false);
         const settings = { maxSeconds: 28, maxSide: 960, fps: 30, targetBytes: 5 * 1024 * 1024,
-            sourceQuality: 'highest', compression: 'light', dither: false, alwaysEdit: true };
+            sourceQuality: 'highest', compression: 'light', dither: false, alwaysEdit: true, downloadAll: true };
         await store.saveGifSettings(settings);
         const reloaded = new TwitterMediaDownloaderApp().storage;
         await reloaded.init();
@@ -209,8 +210,29 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         await p.tasks[0].onerror(new Error('over limit'));
         assert.equal(p.history.length, 0); assert.equal(p.notices[0], 'over limit');
     });
-    await check('mixed gallery: GIF extension, highest MP4 source, independent filenames and actual GIF size', async () => {
-        const p = await plan([media('animated_gif', 'a'), media('photo', 'b'), media('video', 'c')]);
+    await check('single GIF selection keeps its original gallery number, thumbnail and actual size', async () => {
+        const gallery = [media('photo', 'p'), media('animated_gif', 'a'), media('animated_gif', 'b')];
+        const unclear = await plan(gallery);
+        assert.equal(unclear.tasks.length, 0);
+        assert.equal(unclear.notices.length, 1);
+        const videos = await plan([media('video', 'a'), media('video', 'b')], { videoGif: true });
+        assert.equal(videos.tasks.length, 0);
+        assert.equal(videos.notices.length, 1);
+        sandbox.location.pathname = '/tester/status/123/video/3';
+        try {
+            const p = await plan(gallery);
+            assert.deepEqual(p.tasks.map(task => task.name), ['gif-3.gif']);
+            await p.tasks[0].onload(524288);
+            assert.equal(p.history[0].thumb, gallery[2].media_url_https + ':small');
+            assert.equal(p.history[0].type, 'gif');
+            assert.equal(p.history[0].size, '0.50 MB');
+            sandbox.location.pathname = '/tester/status/999/photo/1';
+            assert.equal((await plan(gallery)).tasks.length, 0);
+            assert.deepEqual((await plan(gallery.slice(0, 2))).tasks.map(task => task.name), ['gif-2.gif']);
+        } finally { delete sandbox.location.pathname; }
+    });
+    await check('opt-in mixed gallery: GIF extension, highest MP4 source, independent filenames and actual GIF size', async () => {
+        const p = await plan([media('animated_gif', 'a'), media('photo', 'b'), media('video', 'c')], {}, { downloadAll: true });
         assert.deepEqual(Array.from(p.tasks, x => x.name), ['gif-1.gif', 'photo-2.jpg', 'video-3.mp4']);
         assert.equal(p.tasks[0].url, 'https://video.twimg.com/a-high.mp4');
         assert.equal(p.tasks[1].url, 'https://pbs.twimg.com/media/b.jpg:orig');
@@ -222,7 +244,7 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
     });
     await check('missing GIF source cannot turn into success when a sibling completes', async () => {
         const missing = media('animated_gif', 'a'); missing.video_info.variants = [];
-        const p = await plan([missing, media('photo', 'b')]);
+        const p = await plan([missing, media('photo', 'b')], {}, { downloadAll: true });
         await p.tasks[0].onload();
         assert.equal(p.statuses.at(-1), 'failed'); assert.equal(p.history.length, 0);
     });
@@ -284,7 +306,7 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         fakeVideo.duration = 1;
     });
     await check('short-video editing can be cancelled, then saved settings apply to that same clip', async () => {
-        const settings = GifPreferences.normalize({ maxSeconds: 25, alwaysEdit: true });
+        const settings = GifPreferences.normalize({ maxSeconds: 25, alwaysEdit: true, downloadAll: true });
         const writes = [];
         sandbox.GM_setValue = async (key, value) => writes.push([key, value]);
         const { app, tasks } = await plan([media('video', 'v')], { videoGif: true }, settings);
@@ -301,7 +323,7 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
             app.ui.editGifRange = source => {
                 assert.equal(source.maxSeconds, 25);
                 assert.equal(source.settings.fps, 20);
-                return { start: 2, end: 20, settings: selected };
+                return { start: 2, end: 20, settings: { ...selected, downloadAll: false } };
             };
             // Alternate black and white so every sampled frame must remain distinct.
             const frames = [0, 255].map(v => new Uint8ClampedArray(Array(8).fill([v, v, v, 255]).flat()));
@@ -353,7 +375,7 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         await assert.rejects(fetch(previewUrl));
         fakeVideo.duration = 1;
         assert.equal((await GifConverter.convert('after-cancel')).type, 'image/gif');
-        const p = await plan([media('video', 'a'), media('video', 'b')], { videoGif: true });
+        const p = await plan([media('video', 'a'), media('video', 'b')], { videoGif: true }, { downloadAll: true });
         p.tasks[0].oncancel();
         await p.tasks[1].onload(100);
         assert.equal(p.statuses.at(-1), 'download'); assert.equal(p.history.length, 0);
@@ -734,7 +756,7 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
             assert.equal(saved, 1);
         } finally { GifConverter.convert = savedConvert; }
         const animated = { ...video, type: 'animated_gif' };
-        const { tasks } = await plan([video, animated], {}, { sourceQuality: 'highest', maxSeconds: 1, targetBytes: 5242880 });
+        const { tasks } = await plan([video, animated], {}, { sourceQuality: 'highest', maxSeconds: 1, targetBytes: 5242880, downloadAll: true });
         assert.match(tasks[0].url, /large/);
         assert.equal(tasks[0].gif, false);
         assert.match(tasks[1].url, /fit-high/);

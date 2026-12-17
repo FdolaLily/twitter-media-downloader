@@ -49,12 +49,13 @@ async function setup(page) {
     await page.evaluate(`(async () => {
         ${source.replace(entry, '')}
         const app = window.app = new TwitterMediaDownloaderApp();
+        window.gifTest = { createGifCore, TmdGifenc, FrameDiff, GifWriter };
         window.setPickerThreshold = bytes => { MediaSize.threshold = bytes; };
         TwitterAPI.fetchTweetJson = async id => {
             requests.push(id);
             const media = { type: 'video', media_url_https: 'https://pbs.twimg.com/media/sample.jpg',
                 video_info: { variants: [{ url: sample, content_type: 'video/mp4', bitrate: 1000000 }] } };
-            return { legacy: { created_at: '2026-01-01T00:00:00Z', extended_entities: { media: [media] } },
+            return { legacy: { created_at: '2026-01-01T00:00:00Z', extended_entities: { media: window.galleryMedia || [media] } },
                 core: { user_results: { result: { legacy: { screen_name: 'sample', name: 'Sample' } } } } };
         };
         await app.init();
@@ -237,6 +238,159 @@ test('Offline browser acceptance', { timeout: 120000 }, async t => {
             return clicks;
         });
         assert.deepEqual(calls, [['456', false], ['456', true], ['789', false], ['789', true]]);
+    });
+
+    await t.test('GIF actions target one current item unless download all is enabled', async t => {
+        const gallery = await browser.newPage({ offline: true });
+        t.after(() => gallery.close());
+        await setup(gallery);
+        const plans = await gallery.evaluate(async () => {
+            const item = id => ({ type: 'animated_gif', media_url_https: `https://pbs.twimg.com/tweet_video_thumb/${id}.jpg`,
+                video_info: { variants: [{ url: `https://video.twimg.com/tweet_video/${id}.mp4`, content_type: 'video/mp4' }] } });
+            const a = item('a'), b = item('b');
+            window.galleryMedia = [{ type: 'photo', media_url_https: 'https://pbs.twimg.com/media/p.jpg' }, a, b];
+            const post = document.querySelector('article');
+            const player = media => {
+                const video = document.createElement('video');
+                video.src = sample;
+                video.muted = video.loop = true;
+                video.poster = media.media_url_https + '?name=small';
+                return video;
+            };
+            const first = player(a), second = player(b), hidden = player(a), other = player(a);
+            // Reversed DOM order and blob URLs require identification by poster.
+            post.querySelector('video').replaceWith(second, first, hidden);
+            post.insertAdjacentHTML('afterend', `<article id="other"><a href="/sample/status/999">Other</a></article>
+                <ul><li role="listitem"><a href="/sample/status/123/video/3">Tile</a></li></ul>`);
+            document.querySelector('#other').append(other);
+            await Promise.all([second.play(), hidden.play(), other.play()]);
+            hidden.hidden = true;
+
+            app.storage.filenamePattern = '{status-id}-{index}.{file-ext}';
+            const tasks = [];
+            app.queue.add = task => { tasks.push([task.name, task.url, task.gif]); task.oncancel(); };
+            const handle = app.handleDownloadClick.bind(app);
+            let pending;
+            app.handleDownloadClick = (...args) => { pending = handle(...args); };
+            const download = post.querySelector('.tmd-action');
+            async function click(button = download, afterClick) {
+                pending = null;
+                button.click();
+                afterClick?.();
+                if (!pending) throw new Error('Missing download handler');
+                await pending;
+                return tasks.splice(0);
+            }
+            // Playback stops synchronously, before the async tweet response arrives.
+            const playing = await click(download, () => second.pause());
+            await first.play();
+            const switched = await click();
+            first.pause();
+            const ambiguous = await click();
+            history.replaceState(null, '', '/sample/status/123/video/3');
+            const video = await click();
+            history.replaceState(null, '', '/sample/status/123/photo/2');
+            const photo = await click();
+            history.replaceState(null, '', '/sample/media');
+            const tileButton = document.querySelector('li .tmd-media:not(.tmd-gif)');
+            const tile = await click(tileButton);
+            const tilePlayer = player(a);
+            document.querySelector('li a').append(tilePlayer);
+            await tilePlayer.play();
+            tilePlayer.scrollIntoView({ block: 'center' });
+            const playingTile = await click(tileButton);
+            tilePlayer.pause();
+            post.scrollIntoView({ block: 'center' });
+            history.replaceState(null, '', '/sample/status/123');
+            window.fetch = async () => new Response(null, { headers: { 'content-length': '1024' } }); // photo HEAD
+            window.routeBoth = async () => {
+                await second.play();
+                a.type = b.type = 'animated_gif';
+                const direct = await click();
+                a.type = b.type = 'video';
+                return [direct, await click(post.querySelector('.tmd-gif'))];
+            };
+            return { playing, switched, ambiguous, video, photo, tile, playingTile, actions: await routeBoth() };
+        });
+        const first = [['123-2.gif', 'https://video.twimg.com/tweet_video/a.mp4', true]];
+        const second = [['123-3.gif', 'https://video.twimg.com/tweet_video/b.mp4', true]];
+        assert.deepEqual(plans, { playing: second, switched: first, ambiguous: [], video: second, photo: first,
+            tile: second, playingTile: first, actions: [second, second] });
+
+        const all = option(gallery, 'downloadAll');
+        async function saveAndRoute() {
+            await gallery.locator('button.tmd-btn-save').click();
+            await gallery.locator('.tmd-modal-wrapper').waitFor({ state: 'detached' });
+            return gallery.evaluate(() => routeBoth());
+        }
+        await gallery.evaluate(() => app.ui.showModal('settings'));
+        assert.equal(await all.isChecked(), false);
+        await all.check();
+        const photo = ['123-1.jpg', 'https://pbs.twimg.com/media/p.jpg:orig', false];
+        assert.deepEqual(await saveAndRoute(), [[photo, ...first, ...second], [...first, ...second]]);
+        await gallery.evaluate(() => app.ui.showModal('settings'));
+        assert.equal(await all.isChecked(), true);
+        await gallery.locator('.tmd-gif-settings .tmd-btn-reset').click();
+        assert.equal(await all.isChecked(), false);
+        assert.deepEqual(await saveAndRoute(), [second, second]);
+    });
+
+    await t.test('smaller GIF encodings preserve exact displayed pixels, frame count and delays', async () => {
+        const result = await page.evaluate(async () => {
+            const { createGifCore, TmdGifenc, FrameDiff, GifWriter } = gifTest;
+            const width = 160, height = 90;
+            const palette = Array.from({ length: 256 }, (_, i) => [i, i, i]);
+            palette[255] = [0, 0, 0]; // Transparency must remain distinct from opaque black.
+            const core = createGifCore(TmdGifenc);
+            core.configure({ palette, baseline: 0, spread: 0 });
+            const diff = new FrameDiff(width, height, 8);
+            const original = new GifWriter(width, height, palette), optimized = new GifWriter(width, height, palette);
+            const expected = [];
+            function add(indices, delay, local = null) {
+                const { pixels, solid, ...frame } = diff.apply(indices, GifWriter.pack(local || palette), 255);
+                expected.push(diff.shown.slice());
+                const data = TmdGifenc.lzwEncode(frame.width, frame.height, pixels, 8);
+                original.add({ ...frame, data, local, transparentIndex: 255 }, delay);
+                const encoded = core.lzw({ ...frame, pixels: pixels.buffer, solid: solid?.buffer, local });
+                optimized.add({ ...frame, ...encoded }, delay);
+            }
+            const first = Uint8Array.from({ length: width * height }, (_, i) => i % 7 < 3 ? 0 : 240);
+            add(first, 7);
+            // A solid fill compresses better than isolated transparent holes. The
+            // slightly changed first pixel must still display the old black.
+            const next = new Uint8Array(width * height).fill(240);
+            next[0] = 5;
+            add(next, 13);
+            const local = palette.slice();
+            local[220] = [255, 0, 0];
+            const last = new Uint8Array(width * height).fill(240);
+            last[0] = 0;
+            for (let i = 500; i < 12000; i += 3) last[i] = i % 2 ? 220 : 0;
+            add(last, 10, local);
+
+            const blob = optimized.finish();
+            const reader = new ImageDecoder({ type: 'image/gif', data: await blob.arrayBuffer() });
+            await reader.tracks.ready;
+            await reader.completed;
+            const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+            const delays = [];
+            try {
+                for (let frameIndex = 0; frameIndex < reader.tracks.selectedTrack.frameCount; frameIndex++) {
+                    const { image } = await reader.decode({ frameIndex });
+                    delays.push(image.duration);
+                    ctx.clearRect(0, 0, width, height);
+                    ctx.drawImage(image, 0, 0);
+                    image.close();
+                    const pixels = ctx.getImageData(0, 0, width, height).data;
+                    const mismatch = expected[frameIndex].findIndex((rgb, i) =>
+                        pixels[i * 4 + 3] !== 255 || rgb !== (pixels[i * 4] << 16 | pixels[i * 4 + 1] << 8 | pixels[i * 4 + 2]));
+                    if (mismatch !== -1) throw new Error(`Frame ${frameIndex}, pixel ${mismatch} changed`);
+                }
+            } finally { reader.close(); }
+            return { before: original.finish().size, after: blob.size, delays };
+        });
+        assert.ok(result.after < result.before);
+        assert.deepEqual(result.delays, [70000, 130000, 100000]);
     });
 
     await t.test('captured drag stops at both ends, reverses and stays put after release', async () => {

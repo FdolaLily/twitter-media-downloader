@@ -9,7 +9,7 @@
 // @description:zh-TW  下載 Twitter/X 圖片、影片和 GIF。支援在本機剪輯影片並製作 GIF，可調整長度、解析度、影格率和檔案大小。
 // @author      ShanksSU
 // @namespace    https://github.com/ShanksSU/twitter-media-downloader
-// @version     0.3.19
+// @version     0.3.20
 // @match       https://twitter.com/*
 // @match       https://x.com/*
 // @icon        https://www.google.com/s2/favicons?sz=64&domain=x.com
@@ -26,7 +26,7 @@
 // ==/UserScript==
 
 class Config {
-    static version = '0.3.19';
+    static version = '0.3.20';
     static AUTH_TOKEN = 'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
     static defaultFilename = '{user-name}(@{user-id})_{index}';
     static language = {
@@ -48,8 +48,10 @@ class Config {
                 ditherAuto: 'Auto', ditherOn: 'On', ditherOff: 'Off',
                 dither_title: 'Auto applies dithering when the image benefits from smoother gradients. Dithering can increase file size.',
                 alwaysEdit: 'Open the editor for short videos too', resetGif: 'Reset GIF options',
+                downloadAll: 'Download all items in the post when saving GIFs',
                 defaultsHint: 'The clip limit applies to video conversions. The editor remembers your choices when you confirm.',
                 targetHint: 'To meet the file limit, the encoder may reduce resolution or frame rate.',
+                selectMedia: 'Open the GIF or video you want, or play just that item, then try again.',
                 targetError: 'The GIF cannot fit the file limit. Trim the clip or raise the limit.'
             },
             ja: {
@@ -60,8 +62,10 @@ class Config {
                 ditherAuto: '自動', ditherOn: 'オン', ditherOff: 'オフ',
                 dither_title: '自動では映像に応じてディザを適用し、グラデーションを滑らかにします。容量が増える場合があります。',
                 alwaysEdit: '短い動画でも編集画面を開く', resetGif: 'GIF 設定をリセット',
+                downloadAll: 'GIF 保存時に投稿内のすべての対象をダウンロード',
                 defaultsHint: '時間の上限は動画からの変換に適用されます。編集画面で確定した設定は次回も使用します。',
                 targetHint: '目標サイズに合わせて解像度やフレームレートが下がる場合があります。',
+                selectMedia: '保存する GIF または動画を開くか、その項目だけを再生してから、もう一度お試しください。',
                 targetError: '目標サイズに収まりません。動画を短くするか、目標サイズを大きくしてください。'
             },
             zh: {
@@ -72,8 +76,10 @@ class Config {
                 ditherAuto: '自动', ditherOn: '开', ditherOff: '关',
                 dither_title: '自动模式根据画面颜色决定是否启用抖动，让渐变更平滑。抖动可能增大文件体积。',
                 alwaysEdit: '短视频也打开剪辑窗口', resetGif: '重置 GIF 选项',
+                downloadAll: '下载 GIF 时，下载当前帖子中的全部媒体',
                 defaultsHint: '时长上限仅用于视频转 GIF。剪辑时确认的选项会沿用到下次。',
                 targetHint: '为满足目标大小，可能会降低分辨率或帧率。',
+                selectMedia: '请打开想保存的动图或视频，或只播放这一条，然后重试。',
                 targetError: '无法压缩到目标大小，请缩短片段或提高目标大小。'
             },
             'zh-Hant': {
@@ -84,8 +90,10 @@ class Config {
                 ditherAuto: '自動', ditherOn: '開', ditherOff: '關',
                 dither_title: '自動模式會根據畫面色彩決定是否啟用抖動，讓漸層更平滑。抖動可能增加檔案大小。',
                 alwaysEdit: '短影片也開啟剪輯視窗', resetGif: '重設 GIF 選項',
+                downloadAll: '下載 GIF 時，下載目前貼文中的全部媒體',
                 defaultsHint: '時長上限僅適用於影片轉 GIF。剪輯時確認的選項會沿用到下次。',
                 targetHint: '為符合目標大小，可能會降低解析度或影格率。',
+                selectMedia: '請開啟想儲存的動圖或影片，或只播放這一則，然後重試。',
                 targetError: '無法壓縮到目標大小，請縮短片段或提高目標大小。'
             }
         };
@@ -371,7 +379,7 @@ class Config {
         .tmd-gif-field select{appearance:auto;cursor:pointer}
         .tmd-gif-check{display:flex;align-items:center;gap:7px;min-height:32px;color:var(--text);font:13px/1.4 system-ui,sans-serif;cursor:pointer}
         .tmd-gif-check input{appearance:auto;accent-color:var(--accent);width:16px;height:16px;flex:none;margin:0;cursor:pointer}
-        .tmd-gif-settings .tmd-gif-check:last-child{grid-column:1/-1;min-height:22px}
+        .tmd-gif-settings .tmd-gif-check{grid-column:1/-1;min-height:22px}
         .tmd-gif-settings :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
         .tmd-trim-limit-field .tmd-gif-field{flex-direction:row;align-items:center;gap:7px}
         .tmd-trim-limit-field input{width:68px;text-align:center;font-variant-numeric:tabular-nums}
@@ -484,7 +492,8 @@ class GifPreferences {
             sourceQuality: ['economy', 'quality', 'highest'].includes(values.sourceQuality) ? values.sourceQuality : 'quality',
             compression: ['auto', 'off', 'light', 'strong'].includes(values.compression) ? values.compression : legacyCompression,
             dither: typeof values.dither === 'boolean' ? values.dither : 'auto',
-            alwaysEdit: values.alwaysEdit === true
+            alwaysEdit: values.alwaysEdit === true,
+            downloadAll: values.downloadAll === true
         };
     }
 }
@@ -1607,8 +1616,48 @@ function createGifCore(codec) {
             const { indices, local } = analyse(rgba, width, height);
             return { indices, local };
         },
-        lzw({ width, height, pixels }) {
-            return { data: codec.lzwEncode(width, height, new Uint8Array(pixels), 8, undefined, lzw.accum, lzw.htab, lzw.codetab).slice() };
+        lzw({ width, height, pixels, solid, local }) {
+            const palette = local || config.palette;
+            const transparentIndex = palette.length - 1;
+            const bits = count => Math.max(1, Math.ceil(Math.log2(count)));
+            let best, bestSize = Infinity;
+            const tryEncoding = (plane, depth, table, transparent) => {
+                const data = codec.lzwEncode(width, height, plane, depth, undefined, lzw.accum, lzw.htab, lzw.codetab);
+                const size = data.length + (table ? 3 << bits(table.length) : 0);
+                if (size < bestSize) {
+                    bestSize = size;
+                    best = { data, local: table, transparent: transparent >= 0, transparentIndex: Math.max(0, transparent) };
+                }
+            };
+            const compress = plane => {
+                const used = new Uint8Array(256);
+                for (let i = 0; i < plane.length; i++) used[plane[i]] = 1;
+                const highest = used.lastIndexOf(1);
+                const transparent = used[transparentIndex] ? transparentIndex : -1;
+                // Always include the original encoding. A smaller initial dictionary can
+                // change when LZW resets, so compare actual bytes for each rectangle.
+                tryEncoding(plane, 8, local, transparent);
+                const depth = Math.max(2, bits(highest + 1));
+                if (depth < 8) tryEncoding(plane, depth, local, transparent);
+
+                // A sparse set of high indices can justify its own short colour table.
+                // Copy RGB triples verbatim and keep transparency separate from opaque black.
+                const compact = [], remap = new Uint8Array(256);
+                for (let i = 0; i <= highest; i++) {
+                    if (used[i]) {
+                        remap[i] = compact.length;
+                        compact.push(palette[i]);
+                    }
+                }
+                const small = bits(compact.length);
+                if (small >= depth && (!local || small >= bits(local.length))) return;
+                for (let i = 0; i < plane.length; i++) plane[i] = remap[plane[i]];
+                tryEncoding(plane, Math.max(2, small), compact, transparent < 0 ? -1 : remap[transparent]);
+            };
+            compress(new Uint8Array(pixels));
+            if (solid) compress(new Uint8Array(solid));
+            best.data = best.data.slice();
+            return best;
         }
     };
 }
@@ -1903,16 +1952,22 @@ class FrameDiff {
         }
         const shown = this.shown;
         if (this.protectedBlocks) this.protectDetails(indices, colors);
+        const delta = new Uint8Array(indices.length);
         let left = width, top = height, right = -1, bottom = -1;
+        let changed = 0, exact = 0;
         for (let y = 0, p = 0; y < height; y++) {
             for (let x = 0; x < width; x++, p++) {
                 const color = colors[indices[p]], seen = shown[p];
-                if (color === seen) { indices[p] = transparentIndex; continue; }
+                if (color === seen) { delta[p] = transparentIndex; exact++; continue; }
                 if (limit && !this.protectedBlocks?.[(y >> 3) * this.columns + (x >> 3)] &&
                     FrameDiff.distance(color, seen) <= limit) {
-                    indices[p] = transparentIndex;
+                    // A tolerated colour is NOT equal to the displayed pixel. Both
+                    // encodings must leave that pixel transparent.
+                    delta[p] = indices[p] = transparentIndex;
                     continue;
                 }
+                delta[p] = indices[p];
+                changed++;
                 shown[p] = color;
                 if (x < left) left = x;
                 if (x > right) right = x;
@@ -1922,15 +1977,18 @@ class FrameDiff {
         }
         if (right < 0) return { empty: true };
         const w = right - left + 1, h = bottom - top + 1;
-        let pixels = indices;
-        if (w !== width || h !== height) {
-            pixels = new Uint8Array(w * h);
+        const crop = plane => {
+            if (w === width && h === height) return plane;
+            const pixels = new Uint8Array(w * h);
             for (let y = 0; y < h; y++) {
                 const from = (top + y) * width + left;
-                pixels.set(indices.subarray(from, from + w), y * w);
+                pixels.set(plane.subarray(from, from + w), y * w);
             }
-        }
-        return { empty: false, x: left, y: top, width: w, height: h, pixels, transparent: true };
+            return pixels;
+        };
+        // Redrawing identical pixels can preserve longer runs than punching holes in them.
+        const solid = exact && changed < w * h ? crop(indices) : null;
+        return { empty: false, x: left, y: top, width: w, height: h, pixels: crop(delta), solid, transparent: true };
     }
 }
 
@@ -1946,7 +2004,7 @@ class GifWriter {
         return out;
     }
     static frameBytes(frame) {
-        return frame.empty ? 0 : frame.data.length + 19 + (frame.local ? 3 << GifWriter.bits(frame.local.length) : 0);
+        return frame.empty ? 0 : frame.data.length + 18 + (frame.local ? 3 << GifWriter.bits(frame.local.length) : 0);
     }
 
     constructor(width, height, palette) {
@@ -2259,9 +2317,10 @@ class GifConverter {
                     const transparentIndex = table.length - 1;
                     const frame = diff.apply(new Uint8Array(mapped.indices), mapped.local ? GifWriter.pack(mapped.local) : shared, transparentIndex);
                     if (frame.empty) return Promise.resolve(frame);
-                    const { pixels, ...rest } = frame;
-                    return runner.run('lzw', { width: frame.width, height: frame.height, pixels: pixels.buffer }, [pixels.buffer])
-                        .then(({ data }) => ({ ...rest, local: mapped.local, transparentIndex, data }));
+                    const { pixels, solid, ...rest } = frame;
+                    const args = { width: frame.width, height: frame.height, pixels: pixels.buffer, solid: solid?.buffer, local: mapped.local };
+                    return runner.run('lzw', args, solid ? [pixels.buffer, solid.buffer] : [pixels.buffer])
+                        .then(encoded => ({ ...rest, ...encoded }));
                 };
             };
             const mapFrame = (rgba, width, height) => runner.run('mapFrame', { width, height, rgba: rgba.buffer }, [rgba.buffer]);
@@ -2802,7 +2861,10 @@ class UIManager {
         select('compression', ['auto', 'off', 'light', 'strong'].map(id => [id, t(id === 'light' ? 'mild' : id)]));
         select('dither', [['auto', t('ditherAuto')], ['on', t('ditherOn')], ['off', t('ditherOff')]]);
         controls.dither.title = t('dither_title');
-        if (!limitSlot) field('alwaysEdit', 'checkbox');
+        if (!limitSlot) {
+            field('alwaysEdit', 'checkbox');
+            field('downloadAll', 'checkbox');
+        }
 
         const read = () => {
             const next = { ...settings };
@@ -3926,8 +3988,59 @@ class TwitterMediaDownloaderApp {
         scan(document.querySelectorAll(containers));
     }
 
+    // Snapshot before the API request. X can pause a player or recycle its post while we wait.
+    static mediaAtClick(btn, statusId) {
+        const linkIndex = path => {
+            const match = path?.match(/\/status\/(\d+)\/(?:photo|video)\/(\d+)\/?$/);
+            return match && match[1] === String(statusId) ? Number(match[2]) : 0;
+        };
+        const root = btn.closest?.('article, li[role="listitem"]');
+        const index = linkIndex(location.pathname);
+        if (index) return { index };
+        if (!root) return null;
+
+        const tile = root.tagName === 'LI';
+        const owner = tile ? 'li[role="listitem"]' : 'article, div[role="link"], [data-testid="quoteTweet"]';
+        const players = [...root.querySelectorAll('video')].filter(video => video.closest(owner) === root);
+        const playing = players.filter(video => {
+            if (video.paused || video.ended || video.closest('[hidden], [aria-hidden="true"]')) return false;
+            const rect = video.getBoundingClientRect();
+            return rect.width && rect.height && rect.bottom > 0 && rect.right > 0 &&
+                rect.top < innerHeight && rect.left < innerWidth && getComputedStyle(video).visibility === 'visible';
+        });
+        if (!playing.length) {
+            if (!tile) return null;
+            const links = [...root.querySelectorAll('a[href*="/status/"]')].map(a => linkIndex(a.pathname)).filter(Boolean);
+            return new Set(links).size === 1 ? { index: links[0] } : null;
+        }
+        if (playing.length !== 1) return { ambiguous: true };
+        const player = playing[0];
+        return {
+            link: linkIndex(player.closest('a[href*="/status/"]')?.pathname),
+            src: player.currentSrc || player.src, poster: player.poster,
+            position: players.indexOf(player), count: players.length
+        };
+    }
+
+    static mediaIndex(target, medias) {
+        if (target.index) return target.index <= medias.length ? target.index : 0;
+        if (target.ambiguous) return 0;
+        const videos = medias.filter(m => m.type === 'video' || m.type === 'animated_gif');
+        const key = url => url?.split(/[?#]/, 1)[0].replace(/:\w+$/, '').replace(/\.(jpg|jpeg|png|webp)$/i, '');
+        const src = key(target.src), poster = key(target.poster);
+        const bySource = videos.filter(m => src && m.video_info?.variants?.some(v => key(v.url) === src));
+        const byPoster = videos.filter(m => poster && key(m.media_url_https) === poster);
+        if (bySource.length === 1) return medias.indexOf(bySource[0]) + 1;
+        if (byPoster.length === 1) return medias.indexOf(byPoster[0]) + 1;
+        if (target.link && target.link <= medias.length) return target.link;
+        // Blob URLs often hide the source. Use DOM order only for a complete set of players.
+        return videos.length === target.count ? medias.indexOf(videos[target.position]) + 1 : 0;
+    }
+
     async handleDownloadClick(btn, status_id, is_exist, index, retweeter_name = 'unknown', retweeter_id = 'unknown', options = {}) {
         if (btn.classList.contains('loading')) return;
+        const single = !index && !this.storage.gifSettings.downloadAll;
+        const target = single && TwitterMediaDownloaderApp.mediaAtClick(btn, status_id);
         this.ui.setButtonStatus(btn, 'loading');
 
         let out = this.storage.filenamePattern.split('\n').join('');
@@ -3965,6 +4078,19 @@ class TwitterMediaDownloaderApp {
         let medias = tweet.legacy.extended_entities?.media || [];
         const allMedias = medias;
         info['media-count'] = medias.length;
+
+        // Leave ordinary photo/MP4 galleries and explicit per-image buttons alone.
+        const candidates = medias.filter(m => m.type === (options.videoGif ? 'video' : 'animated_gif'));
+        if (single && medias.length > 1 && candidates.length) {
+            if (target) index = TwitterMediaDownloaderApp.mediaIndex(target, medias);
+            else if (candidates.length === 1) index = medias.indexOf(candidates[0]) + 1;
+            if (!index) {
+                const message = this.ui.t('selectMedia');
+                this.ui.setButtonStatus(btn, 'failed', message);
+                this.ui.showNotice(message);
+                return;
+            }
+        }
 
         if (index) {
             let idx = parseInt(index, 10) - 1;
@@ -4047,7 +4173,8 @@ class TwitterMediaDownloaderApp {
                         editRange: async details => {
                             const range = await this.ui.editGifRange(details);
                             if (range?.settings) {
-                                await this.storage.saveGifSettings(range.settings);
+                                // The editor controls this clip only. Keep the current batch preference.
+                                await this.storage.saveGifSettings({ ...range.settings, downloadAll: this.storage.gifSettings.downloadAll });
                                 this.ui.refreshGifButtons?.();
                             }
                             return range;
