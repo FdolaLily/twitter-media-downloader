@@ -3,13 +3,13 @@
 // @name:ja      Twitter/X メディアダウンローダー
 // @name:zh-CN   Twitter/X 媒体下载器
 // @name:zh-TW   Twitter/X 媒體下載器
-// @description        One-click download of Twitter/X images, videos and GIFs with custom filenames and history. Convert videos to compact GIFs locally (trim editor, up to 15 s) and pick a smaller size when an MP4/GIF exceeds 10 MB.
-// @description:ja     Twitter/X の画像・動画・GIF をワンクリックで保存。カスタムファイル名と履歴に対応。動画はトリミング（最大 15 秒）してローカルで軽量な GIF に変換でき、10 MB を超える MP4/GIF はサイズを選べます。
-// @description:zh-CN  一键下载 Twitter/X 图片、视频和 GIF，支持自定义文件名与下载记录；视频可裁剪（最长 15 秒）并在本地转换为体积更小的 GIF，超过 10 MB 的 MP4/GIF 可选择大小档位。
-// @description:zh-TW  一鍵下載 Twitter/X 圖片、影片和 GIF，支援自訂檔名與下載紀錄；影片可裁剪（最長 15 秒）並在本機轉換為體積更小的 GIF，超過 10 MB 的 MP4/GIF 可選擇大小檔位。
+// @description        Save Twitter/X photos, videos and GIFs. Trim videos and make GIFs locally with adjustable duration, resolution, frame rate and file size.
+// @description:ja     Twitter/X の画像・動画・GIF を保存。動画をトリミングし、長さ・解像度・フレームレート・ファイルサイズを調整してローカルで GIF を作成できます。
+// @description:zh-CN  下载 Twitter/X 图片、视频和 GIF。支持在本地剪辑视频并制作 GIF，可调整时长、分辨率、帧率和文件大小。
+// @description:zh-TW  下載 Twitter/X 圖片、影片和 GIF。支援在本機剪輯影片並製作 GIF，可調整長度、解析度、影格率和檔案大小。
 // @author      ShanksSU
 // @namespace    https://github.com/ShanksSU/twitter-media-downloader
-// @version     0.3.14
+// @version     0.3.19
 // @match       https://twitter.com/*
 // @match       https://x.com/*
 // @icon        https://www.google.com/s2/favicons?sz=64&domain=x.com
@@ -26,7 +26,7 @@
 // ==/UserScript==
 
 class Config {
-    static version = '0.3.14';
+    static version = '0.3.19';
     static AUTH_TOKEN = 'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
     static defaultFilename = '{user-name}(@{user-id})_{index}';
     static language = {
@@ -38,8 +38,69 @@ class Config {
 
     static logIconUri = `data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'%3E%3C/path%3E%3Cpolyline points='14 2 14 8 20 8'%3E%3C/polyline%3E%3Cline x1='16' y1='13' x2='8' y2='13'%3E%3C/line%3E%3Cline x1='16' y1='17' x2='8' y2='17'%3E%3C/line%3E%3Cpolyline points='10 9 9 9 8 9'%3E%3C/polyline%3E%3C/svg%3E`;
 
+    static {
+        const preferences = {
+            en: {
+                preset: 'Preset', share: 'Social', hd: 'High definition', compact: 'Compact HD', balanced: 'Balanced', light: 'Compact', custom: 'Custom',
+                maxSeconds: 'Clip limit (s)', maxSide: 'Long edge', fps: 'Frame rate', targetBytes: 'File limit', noTarget: 'No target',
+                sourceQuality: 'Video source', quality: 'High quality', economy: 'Save data', highest: 'Highest bitrate',
+                compression: 'Compression', auto: 'Smart', off: 'Exact differences', mild: 'Light', strong: 'Strong',
+                ditherAuto: 'Auto', ditherOn: 'On', ditherOff: 'Off',
+                dither_title: 'Auto applies dithering when the image benefits from smoother gradients. Dithering can increase file size.',
+                alwaysEdit: 'Open the editor for short videos too', resetGif: 'Reset GIF options',
+                defaultsHint: 'The clip limit applies to video conversions. The editor remembers your choices when you confirm.',
+                targetHint: 'To meet the file limit, the encoder may reduce resolution or frame rate.',
+                targetError: 'The GIF cannot fit the file limit. Trim the clip or raise the limit.'
+            },
+            ja: {
+                preset: 'プリセット', share: 'SNS 共有', hd: '高画質', compact: '高画質・軽量', balanced: 'バランス', light: '軽量', custom: 'カスタム',
+                maxSeconds: '上限（秒）', maxSide: '長辺', fps: 'フレームレート', targetBytes: '目標サイズ', noTarget: '指定なし',
+                sourceQuality: '元動画', quality: '画質優先', economy: '通信量を節約', highest: '最高ビットレート',
+                compression: '圧縮', auto: '自動', off: '許容差なし', mild: '弱', strong: '強',
+                ditherAuto: '自動', ditherOn: 'オン', ditherOff: 'オフ',
+                dither_title: '自動では映像に応じてディザを適用し、グラデーションを滑らかにします。容量が増える場合があります。',
+                alwaysEdit: '短い動画でも編集画面を開く', resetGif: 'GIF 設定をリセット',
+                defaultsHint: '時間の上限は動画からの変換に適用されます。編集画面で確定した設定は次回も使用します。',
+                targetHint: '目標サイズに合わせて解像度やフレームレートが下がる場合があります。',
+                targetError: '目標サイズに収まりません。動画を短くするか、目標サイズを大きくしてください。'
+            },
+            zh: {
+                preset: '预设', share: '社交分享', hd: '高清', compact: '高清轻量', balanced: '均衡', light: '轻量', custom: '自定义',
+                maxSeconds: '时长上限（秒）', maxSide: '最长边', fps: '帧率', targetBytes: '目标大小', noTarget: '不指定',
+                sourceQuality: '视频源', quality: '画质优先', economy: '节省流量', highest: '最高码率',
+                compression: '压缩', auto: '智能', off: '无容差', mild: '轻度', strong: '强力',
+                ditherAuto: '自动', ditherOn: '开', ditherOff: '关',
+                dither_title: '自动模式根据画面颜色决定是否启用抖动，让渐变更平滑。抖动可能增大文件体积。',
+                alwaysEdit: '短视频也打开剪辑窗口', resetGif: '重置 GIF 选项',
+                defaultsHint: '时长上限仅用于视频转 GIF。剪辑时确认的选项会沿用到下次。',
+                targetHint: '为满足目标大小，可能会降低分辨率或帧率。',
+                targetError: '无法压缩到目标大小，请缩短片段或提高目标大小。'
+            },
+            'zh-Hant': {
+                preset: '預設', share: '社群分享', hd: '高畫質', compact: '高畫質輕量', balanced: '均衡', light: '輕量', custom: '自訂',
+                maxSeconds: '時長上限（秒）', maxSide: '最長邊', fps: '影格率', targetBytes: '目標大小', noTarget: '不指定',
+                sourceQuality: '影片來源', quality: '畫質優先', economy: '節省流量', highest: '最高位元率',
+                compression: '壓縮', auto: '智慧', off: '無容差', mild: '輕度', strong: '強力',
+                ditherAuto: '自動', ditherOn: '開', ditherOff: '關',
+                dither_title: '自動模式會根據畫面色彩決定是否啟用抖動，讓漸層更平滑。抖動可能增加檔案大小。',
+                alwaysEdit: '短影片也開啟剪輯視窗', resetGif: '重設 GIF 選項',
+                defaultsHint: '時長上限僅適用於影片轉 GIF。剪輯時確認的選項會沿用到下次。',
+                targetHint: '為符合目標大小，可能會降低解析度或影格率。',
+                targetError: '無法壓縮到目標大小，請縮短片段或提高目標大小。'
+            }
+        };
+        for (const [locale, { targetError, ...labels }] of Object.entries(preferences)) {
+            const gif = this.language[locale].gif;
+            Object.assign(gif, labels);
+            gif.errors.GIF_TARGET_TOO_SMALL = targetError;
+        }
+    }
+
     static media_btn_css = `
         .tmd-down {margin-left: 12px; order: 99; position: relative;}
+        button.tmd-action {display: inline-flex; align-self: center; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; margin-left: 4px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #536471; cursor: pointer;}
+        button.tmd-action:hover {background-color: rgba(255, 215, 0, 0.1);}
+        button.tmd-action + button.tmd-gif {flex: none; margin-left: 4px;}
         button.tmd-gif {align-self: center; border: 1px solid #536471; border-radius: 12px; padding: 3px 7px; background: transparent; color: #536471; font: bold 11px sans-serif; cursor: pointer;}
         button.tmd-gif.tmd-media {right: 38px; top: 2px; background: #15202b; color: #fff;}
         button.tmd-gif.completed {color: #00ba7c; border-color: #00ba7c;}
@@ -128,7 +189,10 @@ class Config {
         .tmd-icon-btn.danger {color: #f4212e;}
         .tmd-icon-btn.danger:hover {color: #c50f1a;}
         .tmd-modal-content {overflow-y: auto; max-height: 60vh; padding: 0;}
-        .tmd-modal-settings {padding: 20px; overflow-y: auto; max-height: 60vh;}
+        .tmd-modal-settings {grid-template-rows: minmax(0, 1fr) auto; max-height: min(75vh, calc(95vh - 72px));}
+        .tmd-settings-scroll {overflow-y: auto; overscroll-behavior: contain; padding: 20px;}
+        .tmd-settings-footer {padding: 12px 20px; border-top: 1px solid #eff3f4; background: #f7f9f9;}
+        .tmd-dark-theme .tmd-settings-footer {border-top-color: #38444d; background: #1e2732;}
         .tmd-empty-text {text-align: center; color: #536471; margin: 20px 0; padding: 20px;}
         .tmd-modal-content::-webkit-scrollbar, .tmd-table-wrapper::-webkit-scrollbar {width: 8px; height: 8px;}
         .tmd-modal-content::-webkit-scrollbar-track, .tmd-table-wrapper::-webkit-scrollbar-track {background: #ffffff; border-radius: 4px;}
@@ -207,7 +271,7 @@ class Config {
         .tmd-textarea:focus {outline: none; border-color: #1d9bf0;}
         .tmd-preview-box {margin-top: 10px; padding: 12px; background: #f7f9f9; border: 1px solid #eff3f4; border-radius: 4px; font-family: monospace; font-size: 13px; color: #0f1419; word-break: break-all;}
         .tmd-preview-error {color: #f4212e; font-size: 13px; margin-top: 8px; display: none;}
-        .tmd-btn-save {margin-top: 20px; padding: 8px 24px; background: #1d9bf0; color: #fff; border: none; border-radius: 9999px; cursor: pointer; font-weight: bold; font-size: 15px; display: block; margin-left: auto; text-align: center; transition: background 0.2s;}
+        .tmd-btn-save {padding: 8px 24px; background: #1d9bf0; color: #fff; border: none; border-radius: 9999px; cursor: pointer; font-weight: bold; font-size: 15px; display: block; margin-left: auto; text-align: center; transition: background 0.2s;}
         .tmd-btn-save:hover:not(:disabled) {background: #1a8cd8;}
         .tmd-btn-save:disabled {background: #8ecdf8; cursor: not-allowed;}
         .tmd-btn-save.saved {background: #00ba7c; cursor: default;}
@@ -236,6 +300,8 @@ class Config {
     // Shared theme for the size picker and the trim editor (dark, NLE-style).
     static dialog_css = `
         .tmd-dlg{--bg:oklch(19% .02 260);--panel:oklch(23.5% .022 260);--line:oklch(35% .02 260);--text:#f1f5f9;--muted:oklch(72% .02 260);--accent:oklch(84% .15 85);--accent-ink:#1d1500;--head:oklch(66% .22 25);box-sizing:border-box;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:dark;box-shadow:0 24px 64px #000a;overflow:hidden}
+        /* X resets the native dialog's auto margins. */
+        dialog.tmd-dlg{position:fixed;inset:0;margin:auto}
         .tmd-dlg *{box-sizing:border-box}
         .tmd-dlg::backdrop{background:#000c;backdrop-filter:blur(2px)}
         .tmd-dlg-head{display:flex;align-items:center;gap:8px;padding:12px 14px 12px 18px;border-bottom:1px solid var(--line)}
@@ -291,20 +357,43 @@ class Config {
         .tmd-trim-grip[data-drag=start]{transform:translateX(-100%);border-radius:6px 0 0 6px}
         .tmd-trim-grip[data-drag=end]{border-radius:0 6px 6px 0}
         .tmd-trim-grip::after{content:'';position:absolute;left:50%;top:50%;width:3px;height:22px;transform:translate(-50%,-50%);border-radius:2px;background:var(--accent-ink);opacity:.55}
-        .tmd-trim-head{position:absolute;top:0;bottom:0;z-index:3;width:18px;transform:translateX(-50%);cursor:ew-resize}
+        /* Keep the hit area as wide as the red cap, clear of the yellow grips' centers. */
+        .tmd-trim-head{position:absolute;top:0;bottom:0;z-index:3;width:12px;transform:translateX(-50%);cursor:ew-resize}
         .tmd-trim-head::before{content:'';position:absolute;left:50%;top:3px;width:12px;height:13px;transform:translateX(-50%);border-radius:3px 3px 50% 50%;background:var(--head)}
         .tmd-trim-head::after{content:'';position:absolute;left:50%;top:14px;bottom:-3px;width:2px;transform:translateX(-50%);background:var(--head);box-shadow:0 0 0 1px #0006}
-        .tmd-trim-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:10px 18px 0;color:var(--muted);font-size:12px}
-        .tmd-trim-options>span{margin-right:4px}
-        .tmd-dlg .tmd-toggle{min-height:30px;padding:4px 12px 4px 10px;border-radius:99px;font-size:13px}
-        .tmd-dlg .tmd-toggle::before{content:'';width:10px;height:10px;box-sizing:border-box;border:1.5px solid currentColor;border-radius:50%}
-        .tmd-dlg .tmd-toggle.tmd-on{color:var(--accent);border-color:var(--accent);background:color-mix(in oklch,var(--accent) 12%,var(--panel))}
-        .tmd-dlg .tmd-toggle.tmd-on::before{background:currentColor}
+        .tmd-gif-settings{margin-top:16px;border-block:1px solid #cfd9de;padding:14px 0;--line:#cfd9de;--muted:#536471;--panel:#fff;--text:#0f1419;--accent:#1d9bf0}
+        .tmd-dark-theme .tmd-gif-settings{border-color:#38444d;--line:#536471;--panel:#1e2732;--muted:#b1bdc7;--text:#fff;color-scheme:dark}
+        .tmd-gif-help{margin:10px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
+        .tmd-gif-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:end;gap:10px 12px}
+        .tmd-trim-options{grid-template-columns:1.45fr 1fr 1fr 1.15fr 1.4fr 1fr;padding:10px 18px 0}
+        .tmd-gif-field{display:flex;flex-direction:column;gap:4px;min-width:0;color:var(--muted);font:12px/1.4 system-ui,sans-serif}
+        .tmd-gif-field :is(select,input){box-sizing:border-box;width:100%;min-width:0;height:32px;padding:0 7px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--text);font:13px system-ui,sans-serif}
+        .tmd-gif-field select{appearance:auto;cursor:pointer}
+        .tmd-gif-check{display:flex;align-items:center;gap:7px;min-height:32px;color:var(--text);font:13px/1.4 system-ui,sans-serif;cursor:pointer}
+        .tmd-gif-check input{appearance:auto;accent-color:var(--accent);width:16px;height:16px;flex:none;margin:0;cursor:pointer}
+        .tmd-gif-settings .tmd-gif-check:last-child{grid-column:1/-1;min-height:22px}
+        .tmd-gif-settings :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+        .tmd-trim-limit-field .tmd-gif-field{flex-direction:row;align-items:center;gap:7px}
+        .tmd-trim-limit-field input{width:68px;text-align:center;font-variant-numeric:tabular-nums}
+        .tmd-trim .tmd-dlg-foot{position:sticky;bottom:0;z-index:5}
         .tmd-trim-status{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;min-height:30px;padding:6px 18px 10px;font-size:12px;color:var(--muted)}
         .tmd-trim-warning{color:var(--accent)}
         .tmd-trim.tmd-trim-limit{--accent:oklch(72% .19 40)}
         .tmd-trim-keys{margin-right:auto;font-size:12px;color:var(--muted)}
-        @media(max-width:640px){.tmd-trim-keys{display:none}.tmd-trim-timeline{padding:2px 22px 4px}.tmd-trim-viewer video{height:30vh}.tmd-trim-transport{justify-content:center}.tmd-dlg-foot button{flex:1}}
+        @media(max-width:840px){.tmd-trim-options{grid-template-columns:repeat(3,minmax(0,1fr))}}
+        @media(max-width:640px){
+            .tmd-trim-keys{display:none}.tmd-trim-timeline{padding:2px 22px 4px}.tmd-trim-viewer video{height:30vh}.tmd-trim-transport{justify-content:center}.tmd-dlg-foot button{flex:1}
+            .tmd-gif-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+            .tmd-trim .tmd-dlg-head{flex-wrap:wrap;padding:8px 12px;gap:6px}
+            .tmd-trim .tmd-dlg-head h2{flex-basis:calc(100% - 42px)}
+            .tmd-trim .tmd-dlg-head .tmd-x{order:1}
+            .tmd-trim .tmd-chip{order:2}
+            .tmd-trim-limit-field{order:3;margin-left:auto}
+            .tmd-trim-options,.tmd-trim-transport,.tmd-trim-status{padding-inline:12px}
+            .tmd-trim-points{flex-wrap:wrap;justify-content:center}.tmd-trim-points input{width:66px}
+            .tmd-dlg .tmd-trim-points button{padding:4px 7px}.tmd-trim-points kbd{display:none}
+            .tmd-modal-settings .tmd-pattern-header{flex-wrap:wrap;gap:10px}
+        }
     `;
 
     static svg = `
@@ -377,14 +466,36 @@ class Utils {
 }
 
 
+class GifPreferences {
+    static sides = [320, 480, 640, 720, 800, 960];
+    static rates = [10, 12, 15, 20, 24, 25, 30];
+    static targets = [0, 5, 10, 20]; // MiB. Zero keeps the standard size picker.
+
+    static normalize(raw = {}) {
+        const values = raw && typeof raw === 'object' ? raw : {};
+        const seconds = Number(values.maxSeconds);
+        const legacyCompression = values.tolerance === true ? 'strong' : values.tolerance === false ? 'off' : 'auto';
+        return {
+            maxSeconds: Number.isFinite(seconds) && String(values.maxSeconds ?? '').trim()
+                ? Math.max(1, Math.min(120, Math.round(seconds))) : 15,
+            maxSide: this.sides.includes(Number(values.maxSide)) ? Number(values.maxSide) : 720,
+            fps: this.rates.includes(Number(values.fps)) ? Number(values.fps) : 20,
+            targetBytes: this.targets.includes(Number(values.targetBytes) / 1048576) ? Number(values.targetBytes) : 0,
+            sourceQuality: ['economy', 'quality', 'highest'].includes(values.sourceQuality) ? values.sourceQuality : 'quality',
+            compression: ['auto', 'off', 'light', 'strong'].includes(values.compression) ? values.compression : legacyCompression,
+            dither: typeof values.dither === 'boolean' ? values.dither : 'auto',
+            alwaysEdit: values.alwaysEdit === true
+        };
+    }
+}
+
 class StorageManager {
     constructor() {
         this.history = [];
         this.saveHistoryFlag = true;
         this.autoBookmarkFlag = false;
         this.shortcutEnabledFlag = false;
-        this.gifDitherFlag = false;
-        this.gifToleranceFlag = false;
+        this.gifSettings = GifPreferences.normalize();
         this.filenamePattern = Config.defaultFilename;
         this.shortcutKey = 'D';
         this.theme = 'light';
@@ -397,12 +508,21 @@ class StorageManager {
         this.saveHistoryFlag = await GM_getValue('save_history', true);
         this.autoBookmarkFlag = await GM_getValue('auto_bookmark', false);
         this.shortcutEnabledFlag = await GM_getValue('shortcut_enabled', false);
-        this.gifDitherFlag = await GM_getValue('gif_dither', false);
-        this.gifToleranceFlag = await GM_getValue('gif_tolerance', false);
+        const saved = await GM_getValue('gif_settings', null);
+        this.gifSettings = GifPreferences.normalize(saved && typeof saved === 'object' ? saved : {
+            dither: await GM_getValue('gif_dither', 'auto'),
+            tolerance: await GM_getValue('gif_tolerance', null)
+        });
         this.filenamePattern = await GM_getValue('filename', Config.defaultFilename);
         this.shortcutKey = await GM_getValue('shortcut_key', 'D');
         this.theme = await GM_getValue('tmd_theme', 'light');
         this.lang = await GM_getValue('tmd_lang', 'auto');
+    }
+
+    async saveGifSettings(settings) {
+        const next = GifPreferences.normalize({ ...this.gifSettings, ...settings });
+        await GM_setValue('gif_settings', next);
+        this.gifSettings = next;
     }
 
     async setSetting(key, value) {
@@ -410,8 +530,6 @@ class StorageManager {
         if (key === 'save_history') this.saveHistoryFlag = value;
         if (key === 'auto_bookmark') this.autoBookmarkFlag = value;
         if (key === 'shortcut_enabled') this.shortcutEnabledFlag = value;
-        if (key === 'gif_dither') this.gifDitherFlag = value;
-        if (key === 'gif_tolerance') this.gifToleranceFlag = value;
         if (key === 'filename') this.filenamePattern = value;
         if (key === 'shortcut_key') this.shortcutKey = value;
         if (key === 'tmd_theme') this.theme = value;
@@ -1424,6 +1542,35 @@ function createGifCore(codec) {
         };
     }
 
+    // Use one decision for the whole clip so a changing pattern cannot flicker.
+    // An exact palette or a busy texture rarely benefits from extra grain.
+    function gradientSpread(rgba, width, height, paletteSize) {
+        if (paletteSize < 255 || width < 9 || height < 9) return 0;
+        let gradients = 0, samples = 0;
+        const stride = width * 4;
+        for (let base = 0; base < rgba.length; base += height * stride) {
+            for (let y = 4; y < height - 4; y += 7) {
+                for (let x = 4; x < width - 4; x += 7) {
+                    const p = base + y * stride + x * 4;
+                    samples++;
+                    for (const offset of [16, 4 * stride]) {
+                        let change = 0, curvature = 0;
+                        for (let i = p; i < p + 3; i++) {
+                            const a = rgba[i - offset], b = rgba[i + offset];
+                            change = Math.max(change, Math.abs(a - b));
+                            curvature = Math.max(curvature, Math.abs(a + b - 2 * rgba[i]));
+                        }
+                        if (change >= 5 && change <= 32 && curvature <= 4) {
+                            gradients++;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return gradients > samples * 0.15 ? 8 : 0;
+    }
+
     function analyse(buffer, width, height) {
         const rgba = new Uint8Array(buffer);
         const indices = new Uint8Array(width * height);
@@ -1445,11 +1592,12 @@ function createGifCore(codec) {
             const all = new Uint8Array(size * frames.length);
             frames.forEach((buffer, i) => all.set(new Uint8Array(buffer), i * size));
             const palette = codec.quantize(all, 255);
+            if (spread === 'auto') spread = gradientSpread(all, width, height, palette.length);
             palette.push([0, 0, 0]);
             const map = mapper(palette), indices = new Uint8Array(width * height);
             let baseline = 0;
             for (let i = 0; i < frames.length; i++) baseline += map(all.subarray(i * size, (i + 1) * size), width, height, indices, spread);
-            return { palette, baseline: baseline / frames.length };
+            return { palette, baseline: baseline / frames.length, spread };
         },
         configure({ palette, baseline, spread }) {
             config = { palette, packed: pack(palette), map: mapper(palette), cut: baseline * 2.5 + 200, spread };
@@ -1621,18 +1769,32 @@ class FrameGrabber {
         const fail = () => Object.assign(new Error('GIF: fast decoding unavailable'), { code: 'GIF_FAST_DECODE' });
         const limit = 6;
         const queue = [];
-        let next = 0, frameStep = 0, lastMedia = -1, late = 0, beats = 0; // frameStep: smallest observed source frame interval
+        let next = 0, frameStep = 0, lastMedia = -1, beats = 0;
+        let candidate = null, lastPresented = null;
+        const interval = times[1] - times[0];
         let finished = false, failure = null, wake = null, handle = 0;
         const notify = () => { const resolve = wake; wake = null; resolve?.(); };
-        // Assign the presented frame to every pending timestamp it is nearest to.
-        const take = media => {
-            let rgba = null;
-            const step = frameStep || 1 / 30;
-            while (next < times.length && times[next] <= media + step / 2) {
-                if (media !== Infinity && media - times[next] > step * 1.5) late++;
-                queue.push({ index: next++, rgba: rgba ? rgba.slice() : (rgba = this.draw()) });
+        // The picture at a sample time is the one already presented, even
+        // when the following picture is nearer. Buffer at most one candidate.
+        const take = (media, presented) => {
+            if (media > times[next] + 1e-6) {
+                const skipped = lastPresented != null && presented > lastPresented + 1;
+                if (!candidate || skipped || (frameStep && media - lastMedia > frameStep * 1.5)) {
+                    failure = fail();
+                    return;
+                }
+                queue.push({ index: next++, rgba: candidate });
+                if (next === times.length) { finished = true; return; }
             }
-            if (next >= times.length) finished = true;
+            candidate = null;
+            const remaining = times[next] - media;
+            if (remaining < -1e-6) { failure = fail(); return; }
+            if (remaining <= 1e-6) {
+                queue.push({ index: next++, rgba: this.draw() });
+                if (next === times.length) finished = true;
+            } else if (!frameStep || remaining < frameStep - 1e-6) {
+                candidate = this.draw();
+            }
         };
         const resume = () => video.play().catch(() => { failure ??= fail(); notify(); });
         const onFrame = (now, meta) => {
@@ -1640,12 +1802,9 @@ class FrameGrabber {
             beats++;
             const media = meta.mediaTime;
             if (lastMedia >= 0 && media > lastMedia) frameStep = frameStep ? Math.min(frameStep, media - lastMedia) : media - lastMedia;
+            take(media, meta.presentedFrames);
             lastMedia = media;
-            take(media);
-            // Dropped frames: slow down first; if that is not enough, fall back to seeking.
-            if (late > Math.max(3, times.length * 0.05)) {
-                if (video.playbackRate > 1) { video.playbackRate = 1; late = 0; } else failure = fail();
-            }
+            lastPresented = meta.presentedFrames;
             if (finished || failure) video.pause();
             else {
                 if (queue.length >= limit) video.pause(); // Back-pressure: bounded memory.
@@ -1653,15 +1812,15 @@ class FrameGrabber {
             }
             notify();
         };
-        const onEnded = () => { if (!finished) take(Infinity); notify(); };
+        const onEnded = () => { if (!finished) failure = fail(); notify(); };
         video.addEventListener('ended', onEnded);
         try {
             video.pause();
             if (Math.abs(video.currentTime - times[0]) > 1e-6) {
                 await GifConverter.waitFor(video, 'seeked', () => { video.currentTime = times[0]; });
             }
-            take(video.currentTime);
-            video.playbackRate = 2;
+            take(times[0]);
+            video.playbackRate = interval >= 1 / 15 - 1e-6 ? 2 : 1;
             handle = video.requestVideoFrameCallback(onFrame);
             await video.play().catch(() => { throw fail(); });
             while (true) {
@@ -1694,11 +1853,46 @@ class FrameGrabber {
 // cannot accumulate. With tolerance 0 the output is lossless. Unchanged pixels become transparent,
 // the frame is cropped to the changed area, and a frame with no changes is reported as empty.
 class FrameDiff {
-    constructor(width, height, tolerance = 0) {
+    constructor(width, height, tolerance = 0, adaptive = false) {
         this.width = width;
         this.height = height;
         this.shown = null;
         this.limit = 9 * tolerance * tolerance; // Weighted RGB distance 2·ΔR² + 4·ΔG² + 3·ΔB².
+        if (adaptive) {
+            this.columns = Math.ceil(width / 8);
+            this.protectedBlocks = new Uint8Array(this.columns * Math.ceil(height / 8));
+        }
+    }
+
+    static distance(a, b) {
+        const dr = (a >> 16 & 255) - (b >> 16 & 255);
+        const dg = (a >> 8 & 255) - (b >> 8 & 255);
+        const db = (a & 255) - (b & 255);
+        return 2 * dr * dr + 4 * dg * dg + 3 * db * db;
+    }
+
+    // Before updating the displayed pixels, flag detailed or moving 8×8 blocks.
+    // Only flat, stable areas may reuse a nearby colour in adaptive mode.
+    protectDetails(indices, colors) {
+        const { width, height, shown, protectedBlocks } = this;
+        let block = 0;
+        for (let top = 0; top < height; top += 8) {
+            for (let left = 0; left < width; left += 8, block++) {
+                const reference = colors[indices[top * width + left]];
+                const bottom = Math.min(height, top + 8), right = Math.min(width, left + 8);
+                protectedBlocks[block] = 0;
+                rows: for (let y = top; y < bottom; y++) {
+                    for (let x = left, p = y * width + left; x < right; x++, p++) {
+                        const color = colors[indices[p]];
+                        if (FrameDiff.distance(color, reference) > 9 * 24 * 24 ||
+                            FrameDiff.distance(color, shown[p]) > 9 * 12 * 12) {
+                            protectedBlocks[block] = 1;
+                            break rows;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     apply(indices, colors, transparentIndex) {
@@ -1708,16 +1902,16 @@ class FrameDiff {
             return { empty: false, x: 0, y: 0, width, height, pixels: indices, transparent: false };
         }
         const shown = this.shown;
+        if (this.protectedBlocks) this.protectDetails(indices, colors);
         let left = width, top = height, right = -1, bottom = -1;
         for (let y = 0, p = 0; y < height; y++) {
             for (let x = 0; x < width; x++, p++) {
                 const color = colors[indices[p]], seen = shown[p];
                 if (color === seen) { indices[p] = transparentIndex; continue; }
-                if (limit) {
-                    const dr = (color >> 16 & 255) - (seen >> 16 & 255);
-                    const dg = (color >> 8 & 255) - (seen >> 8 & 255);
-                    const db = (color & 255) - (seen & 255);
-                    if (2 * dr * dr + 4 * dg * dg + 3 * db * db <= limit) { indices[p] = transparentIndex; continue; }
+                if (limit && !this.protectedBlocks?.[(y >> 3) * this.columns + (x >> 3)] &&
+                    FrameDiff.distance(color, seen) <= limit) {
+                    indices[p] = transparentIndex;
+                    continue;
                 }
                 shown[p] = color;
                 if (x < left) left = x;
@@ -1802,12 +1996,14 @@ class MediaSize {
     static threshold = 10 * 1024 * 1024;
     static approvedGifs = new WeakSet();
 
-    static gifVariant(variants, maxSide) {
+    static gifVariant(variants, maxSide, sourceQuality = 'economy') {
         const ranked = [...variants].sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+        if (sourceQuality === 'highest') return ranked[0];
         const sized = ranked.map(variant => {
             const dimensions = variant.url?.match(/\/(\d{2,5})x(\d{2,5})\//);
             return { variant, side: dimensions ? Math.max(Number(dimensions[1]), Number(dimensions[2])) : 0 };
-        }).filter(item => item.side >= maxSide).sort((a, b) => a.side - b.side);
+        }).filter(item => sourceQuality === 'quality' ? item.side > maxSide : item.side >= maxSide)
+            .sort((a, b) => a.side - b.side);
         return sized[0]?.variant || ranked[0];
     }
 
@@ -1913,16 +2109,33 @@ class GifConverter {
         }
     }
 
-    static profiles(video) {
+    static profile(video, id, maxSide, fps) {
+        const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+        return { id, maxSide, fps, width: Math.max(1, Math.round(video.videoWidth * scale)),
+            height: Math.max(1, Math.round(video.videoHeight * scale)) };
+    }
+
+    static profiles(video, { maxSide = this.maxSide, fps = this.fps } = {}) {
         return [
-            { id: 'large', maxSide: this.maxSide, fps: this.fps },
-            { id: 'medium', maxSide: Math.min(480, this.maxSide), fps: Math.min(12, this.fps) },
-            { id: 'small', maxSide: Math.min(320, this.maxSide), fps: Math.min(10, this.fps) }
-        ].map(profile => {
-            const scale = Math.min(1, profile.maxSide / Math.max(video.videoWidth, video.videoHeight));
-            return { ...profile, width: Math.max(1, Math.round(video.videoWidth * scale)),
-                height: Math.max(1, Math.round(video.videoHeight * scale)) };
-        }).filter((profile, i, all) => all.findIndex(p => p.width === profile.width && p.height === profile.height && p.fps === profile.fps) === i);
+            this.profile(video, 'large', maxSide, fps),
+            this.profile(video, 'medium', Math.min(480, maxSide), Math.min(12, fps)),
+            this.profile(video, 'small', Math.min(320, maxSide), Math.min(10, fps))
+        ].filter((profile, i, all) => all.findIndex(p => p.width === profile.width && p.height === profile.height && p.fps === profile.fps) === i);
+    }
+
+    static smallerProfile(video, current, ratio, forceMinimum = false) {
+        // Spend the pixel budget before reducing motion quality. The next
+        // setting is strictly lower even for a one-byte overrun.
+        const side = Math.max(current.width, current.height);
+        if (side > 320) {
+            const scale = Math.max(0.72, Math.min(0.95, Math.sqrt(ratio) * 0.97));
+            const next = forceMinimum ? 320 : Math.max(320, Math.floor(side * scale));
+            return this.profile(video, current.id, next, current.fps);
+        }
+        if (current.fps <= 10) return null;
+        const limit = forceMinimum ? 10 : current.fps * Math.max(0.7, ratio);
+        const fps = GifPreferences.rates.filter(rate => rate < current.fps && rate <= limit).at(-1) || 10;
+        return this.profile(video, current.id, side, fps);
     }
 
     static sizeChoices(profiles, largestBytes, duration, largestExact = false) {
@@ -1997,32 +2210,49 @@ class GifConverter {
             if (!Number.isFinite(duration) || duration <= 0 || !video.videoWidth || !video.videoHeight) {
                 throw Utils.fail('INVALID_METADATA');
             }
-            const maxSeconds = options.maxSeconds ?? this.maxSeconds;
+            const initial = {
+                maxSeconds: options.maxSeconds ?? this.maxSeconds,
+                dither: options.dither ?? false,
+                compression: options.compression ?? (options.tolerance ? 'strong' : 'off'),
+                ...(options.requireVideo ? {
+                    maxSide: options.maxSide ?? this.maxSide, fps: options.fps ?? this.fps,
+                    sourceQuality: options.sourceQuality, targetBytes: options.targetBytes ?? 0,
+                    alwaysEdit: Boolean(options.alwaysEdit)
+                } : {})
+            };
+            let outputConfirmed = Boolean(options.sizeApproved);
             let range = options.range || { start: 0, end: duration };
-            if (!options.range && duration > maxSeconds && options.editRange) {
+            if (!options.range && (duration > initial.maxSeconds || initial.alwaysEdit) && options.editRange) {
                 progress('GIF ✂');
-                range = await options.editRange({ url: sourceUrl, duration, maxSeconds,
-                    settings: { dither: Boolean(options.dither), tolerance: Boolean(options.tolerance) } });
+                range = await options.editRange({ url: sourceUrl, duration, maxSeconds: initial.maxSeconds, settings: { ...initial } });
                 if (!range) {
                     throw Utils.fail('GIF_CANCELLED');
                 }
+                // The editor confirms the output settings for this conversion only.
+                outputConfirmed = true;
             }
+            // Preserve the editor's choices through size changes and any queue retry.
+            const settings = { ...initial, ...range.settings };
+            if (range.settings?.tolerance != null && !range.settings.compression) {
+                settings.compression = range.settings.tolerance ? 'strong' : 'off';
+            }
+            range = { ...range, settings };
+            const maxSeconds = options.requireVideo ? Math.min(this.maxSeconds, settings.maxSeconds) : initial.maxSeconds;
             this.validateRange(range, duration, maxSeconds);
             const clipDuration = Math.min(range.end - range.start, maxSeconds);
-            const profiles = this.profiles(video);
+            const profiles = this.profiles(video, options.requireVideo ? settings : {});
+            const target = options.requireVideo && settings.targetBytes > 0 ? Math.min(this.maxBytes, settings.targetBytes) : 0;
             let profile = options.profileId ? profiles.find(item => item.id === options.profileId) : profiles[0];
             if (!profile) throw Utils.fail('INVALID_PROFILE');
-            // Options chosen in the trim editor travel with the range, so re-conversions keep them.
-            const settings = { dither: Boolean(options.dither), tolerance: Boolean(options.tolerance), ...range.settings };
-            const spread = settings.dither ? this.ditherSpread : 0;
-            const tolerance = settings.tolerance ? this.diffTolerance : 0;
+            const requestedSpread = settings.dither === 'auto' ? 'auto' : settings.dither ? this.ditherSpread : 0;
+            const tolerance = { auto: 10, light: 8, strong: this.diffTolerance }[settings.compression] || 0;
             const grabber = new FrameGrabber(video, canvas);
             const prepared = new Map();
             runner = await GifRunner.open();
 
             // Map (parallel) → diff against what is on screen (sequential, cheap) → LZW (parallel).
             const encoder = (palette, width, height) => {
-                const diff = new FrameDiff(width, height, tolerance);
+                const diff = new FrameDiff(width, height, tolerance, settings.compression === 'auto');
                 const shared = GifWriter.pack(palette);
                 return mapped => {
                     const table = mapped.local || palette;
@@ -2039,8 +2269,9 @@ class GifConverter {
             // Shared palette plus a size estimate from evenly spread pairs of consecutive frames
             // (a full first frame and a diffed second frame, which is what most frames cost).
             const prepare = async current => {
-                if (prepared.has(current.id)) return prepared.get(current.id);
                 const { width, height } = current;
+                const key = `${width}x${height}@${current.fps}`;
+                if (prepared.has(key)) return prepared.get(key);
                 const { times } = this.plan(range, clipDuration, current.fps);
                 grabber.resize(width, height);
                 const samples = Math.min(8, times.length);
@@ -2052,7 +2283,8 @@ class GifConverter {
                     pairs.push([first, k + 1 < times.length ? await grabber.seek(times[k + 1]) : null]);
                 }
                 const firsts = pairs.map(([first]) => first.slice().buffer);
-                const { palette, baseline } = await runner.run('buildPalette', { frames: firsts, width, height, spread }, firsts);
+                const { palette, baseline, spread } = await runner.run('buildPalette',
+                    { frames: firsts, width, height, spread: requestedSpread }, firsts);
                 await runner.broadcast('configure', { palette, baseline, spread });
                 const costs = await Promise.all(pairs.map(async ([first, second]) => {
                     const a = mapFrame(first, width, height), b = second && mapFrame(second, width, height);
@@ -2063,13 +2295,13 @@ class GifConverter {
                 const full = costs.reduce((sum, [a]) => sum + a, 0) / costs.length;
                 const diffed = costs.filter(([, b]) => b != null);
                 const diff = diffed.length ? diffed.reduce((sum, [, b]) => sum + b, 0) / diffed.length : full;
-                const result = { palette, baseline, estimate: Math.ceil(800 + 3 * 256 + full + diff * (times.length - 1)) };
-                prepared.set(current.id, result);
+                const result = { palette, baseline, spread, estimate: Math.ceil(800 + 3 * 256 + full + diff * (times.length - 1)) };
+                prepared.set(key, result);
                 return result;
             };
 
             const render = async current => {
-                const { palette, baseline } = await prepare(current);
+                const { palette, baseline, spread, estimate: predicted } = await prepare(current);
                 await runner.broadcast('configure', { palette, baseline, spread });
                 const { width, height } = current;
                 const { times, delays } = this.plan(range, clipDuration, current.fps);
@@ -2081,6 +2313,14 @@ class GifConverter {
                 const write = async () => {
                     const { index, job } = encoding.shift();
                     writer.add(await job, delays[index]);
+                    if (target && writer.bytes > target) {
+                        // A costly opening need not be representative. Temper
+                        // the observed rate with the samples from the full clip.
+                        const fraction = (done + 1) / times.length;
+                        const rate = writer.bytes / fraction;
+                        const remaining = (1 - fraction) * Math.min(rate, (rate + predicted) / 2);
+                        throw Utils.fail('GIF_TARGET_EXCEEDED', { bytes: writer.bytes + remaining });
+                    }
                     if (writer.bytes > this.maxBytes) throw Utils.fail('OUTPUT_TOO_LARGE');
                     progress(`GIF ${Math.round(++done / times.length * 100)}%`);
                 };
@@ -2097,7 +2337,9 @@ class GifConverter {
                     while (mapping.length) await diff();
                     while (encoding.length) await write();
                 } finally {
-                    for (const item of [...mapping, ...encoding]) item.job.catch(() => {});
+                    // Drain the bounded pipeline before reconfiguring workers
+                    // for the next dimensions or disposing of the source.
+                    await Promise.allSettled([...mapping, ...encoding].map(item => item.job));
                 }
                 return writer.finish();
             };
@@ -2113,34 +2355,65 @@ class GifConverter {
                 }
             };
             const estimate = async current => (await run(() => prepare(current))).estimate;
+            let actualProfile;
+            const renderFitting = async selected => {
+                // Always start at the chosen quality. An estimate alone can
+                // be misleading, especially for low-fps or nearly still clips.
+                let current = profiles.find(item => item.id === selected.id);
+                let sideCuts = 0, rateCuts = 0;
+                while (current) {
+                    let bytes;
+                    try {
+                        const blob = await run(() => render(current));
+                        if (!target || blob.size <= target) {
+                            actualProfile = current;
+                            return blob;
+                        }
+                        bytes = blob.size;
+                    } catch (error) {
+                        if (error?.code !== 'GIF_TARGET_EXCEEDED') throw error;
+                        bytes = error.params.bytes;
+                    }
+                    // Cap repeated near-misses at four resolution reductions
+                    // followed by at most three frame-rate reductions.
+                    const minimum = Math.max(current.width, current.height) > 320 ? ++sideCuts >= 4 : ++rateCuts >= 3;
+                    current = this.smallerProfile(video, current, target / bytes, minimum);
+                }
+                throw Utils.fail('GIF_TARGET_TOO_SMALL');
+            };
             const measuredChoices = async (largestBytes, largestExact = false) => {
                 const choices = this.sizeChoices(profiles, largestBytes, clipDuration, largestExact);
                 for (let i = 1; i < choices.length; i++) {
                     progress(`GIF ≈ ${i + 1}/${choices.length}`);
                     choices[i].bytes = await estimate(profiles[i]);
                 }
+                if (target) {
+                    for (const choice of choices) {
+                        choice.bytes = Math.min(choice.bytes, target);
+                        choice.detail = `≤ ${choice.detail}`;
+                    }
+                }
                 return choices;
             };
 
-            let sizeChosen = false;
-            if (options.chooseSize && !options.profileId) {
+            if (!outputConfirmed && options.chooseSize && !options.profileId && (!target || target > MediaSize.threshold)) {
                 progress('GIF ≈');
                 const bytes = await estimate(profile);
                 progress(`GIF ${MediaSize.format(bytes)}`);
                 if (bytes > MediaSize.threshold) {
                     profile = await MediaSize.choose(await measuredChoices(bytes), options.chooseSize, 'GIF');
-                    sizeChosen = true;
+                    outputConfirmed = true;
                 }
             }
-            let result = await run(() => render(profile));
+            let result = await renderFitting(profile);
             // A sample can underestimate a changing scene. Offer sizes before download in that case too.
-            if (!sizeChosen && options.chooseSize && !options.profileId && result.size > MediaSize.threshold) {
+            if (!outputConfirmed && options.chooseSize && !options.profileId && result.size > MediaSize.threshold) {
                 profile = await MediaSize.choose(await measuredChoices(result.size, true), options.chooseSize, 'GIF');
-                sizeChosen = true;
-                if (profile.id !== profiles[0].id) result = await run(() => render(profile));
+                outputConfirmed = true;
+                if (profile.id !== profiles[0].id) result = await renderFitting(profile);
             }
-            if (sizeChosen || options.sizeApproved) MediaSize.approvedGifs.add(result);
-            this.outputs.set(result, { range: { ...range }, profiles });
+            if (outputConfirmed) MediaSize.approvedGifs.add(result);
+            this.outputs.set(result, { range: { ...range }, profiles, actualProfile });
             return result;
         } finally {
             runner?.close();
@@ -2200,7 +2473,19 @@ class DownloadQueue {
                 task.onprogress?.(`MP4 ${MediaSize.format(bytes, estimatedBytes)}`);
             }
             if (task.gif) {
-                let blob = await GifConverter.convert(url, task.onprogress, task.gifOptions);
+                // A higher-quality source can exceed the 100 MiB input limit.
+                // Only try smaller X renditions for that specific failure.
+                const alternatives = [...(task.gifFallbacks || [])];
+                let blob;
+                for (;;) {
+                    try {
+                        blob = await GifConverter.convert(url, task.onprogress, task.gifOptions);
+                        break;
+                    } catch (error) {
+                        if (error.code !== 'SOURCE_TOO_LARGE' || !alternatives.length) throw error;
+                        url = alternatives.shift();
+                    }
+                }
                 // Independent final gate: no large GIF can be saved without a size decision.
                 // This also covers native GIFs and callers that omitted the converter's picker callback.
                 if (blob.size > MediaSize.threshold && !MediaSize.approvedGifs.has(blob)) {
@@ -2212,7 +2497,7 @@ class DownloadQueue {
                     const selected = await MediaSize.choose(choices, picker && (details => picker({ ...details, name })), 'GIF');
                     if (metadata?.profiles && selected.id !== metadata.profiles[0].id) {
                         blob = await GifConverter.convert(url, task.onprogress, {
-                            ...task.gifOptions, range: metadata.range, profileId: selected.id, sizeApproved: true
+                            ...task.gifOptions, ...metadata.range.settings, range: metadata.range, profileId: selected.id, sizeApproved: true
                         });
                     }
                     MediaSize.approvedGifs.add(blob);
@@ -2281,6 +2566,10 @@ class DownloadQueue {
 
 // One range model for pointer, keyboard, numeric and I/O edits.
 class GifTrimRange {
+    static clampPlayhead({ start, end }, time) {
+        return Number.isFinite(time) ? Math.max(start, Math.min(end, time)) : start;
+    }
+
     static adjust(range, part, value, duration, maxSeconds) {
         const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
         const min = Math.min(0.01, duration);
@@ -2358,7 +2647,7 @@ class UIManager {
         button.textContent = this.t('button');
         button.className = 'tmd-down tmd-gif download';
         if (downloadButton.classList.contains('tmd-media')) button.classList.add('tmd-media');
-        button.title = `${this.t('button_title', { n: 15 })} · v${Config.version}`;
+        button.title = this.gifButtonTitle();
         button.dataset.tmdVersion = Config.version;
         button.setAttribute('aria-label', button.title);
         button.onclick = event => {
@@ -2367,6 +2656,21 @@ class UIManager {
             if (!button.classList.contains('loading')) run(button);
         };
         downloadButton.insertAdjacentElement('afterend', button);
+    }
+
+    gifButtonTitle() {
+        const n = this.app.storage.gifSettings?.maxSeconds ?? GifPreferences.normalize().maxSeconds;
+        return `${this.t('button_title', { n })} · v${Config.version}`;
+    }
+
+    refreshGifButtons() {
+        const title = this.gifButtonTitle();
+        const text = this.t('button');
+        document.querySelectorAll('button.tmd-gif').forEach(button => {
+            button.textContent = text;
+            button.setAttribute('aria-label', title);
+            if (button.classList.contains('download')) button.title = title;
+        });
     }
 
     showNotice(message) {
@@ -2450,11 +2754,99 @@ class UIManager {
         });
     }
 
+    static gifPresets = {
+        share: [720, 20], hd: [960, 20], compact: [800, 10], balanced: [640, 15], light: [640, 10]
+    };
+
+    // The settings form and the editor edit private drafts until their respective confirmations.
+    gifControls(container, settings, { limitSlot, onChange } = {}) {
+        const t = key => this.t(key);
+        const controls = {};
+        const presets = UIManager.gifPresets;
+        const field = (key, type, parent = container) => {
+            const label = document.createElement('label');
+            label.className = type === 'checkbox' ? 'tmd-gif-check' : 'tmd-gif-field';
+            const control = document.createElement(type === 'select' ? 'select' : 'input');
+            control.dataset.gif = key;
+            if (type !== 'select') control.type = type;
+            label.textContent = t(key);
+            if (type === 'checkbox') label.prepend(control);
+            else label.appendChild(control);
+            parent.appendChild(label);
+            controls[key] = control;
+            return control;
+        };
+        const select = (key, options) => {
+            const control = field(key, 'select');
+            for (const [value, label] of options) {
+                const option = document.createElement('option');
+                option.value = String(value);
+                option.textContent = label;
+                option.disabled = value === 'custom';
+                control.appendChild(option);
+            }
+        };
+        select('preset', [...Object.keys(presets), 'custom'].map(id => [id, t(id)]));
+        select('maxSide', GifPreferences.sides.map(n => [n, `${n} px`]));
+        select('fps', GifPreferences.rates.map(n => [n, `${n} fps`]));
+        const limit = field('maxSeconds', 'number', limitSlot);
+        limit.min = '1';
+        limit.max = '120';
+        limit.step = '1';
+        limit.onkeydown = event => {
+            if (event.key === 'Enter') { event.preventDefault(); limit.blur(); }
+        };
+        if (!limitSlot) select('sourceQuality', ['quality', 'highest', 'economy'].map(key => [key, t(key)]));
+        select('targetBytes', GifPreferences.targets.map(n => [n * 1024 * 1024, n ? `${n} MiB` : t('noTarget')]));
+        controls.targetBytes.title = t('targetHint');
+        select('compression', ['auto', 'off', 'light', 'strong'].map(id => [id, t(id === 'light' ? 'mild' : id)]));
+        select('dither', [['auto', t('ditherAuto')], ['on', t('ditherOn')], ['off', t('ditherOff')]]);
+        controls.dither.title = t('dither_title');
+        if (!limitSlot) field('alwaysEdit', 'checkbox');
+
+        const read = () => {
+            const next = { ...settings };
+            for (const [key, control] of Object.entries(controls)) {
+                if (key === 'preset') continue;
+                if (key === 'dither') next.dither = control.value === 'auto' ? 'auto' : control.value === 'on';
+                else next[key] = control.type === 'checkbox' ? control.checked : control.value;
+            }
+            return GifPreferences.normalize(next);
+        };
+        const sync = values => {
+            const matched = Object.keys(presets).find(id => {
+                const [side, fps] = presets[id];
+                return side === values.maxSide && fps === values.fps;
+            });
+            controls.preset.value = matched || 'custom';
+            for (const [key, control] of Object.entries(controls)) {
+                if (key === 'preset') continue;
+                if (key === 'dither') control.value = values.dither === 'auto' ? 'auto' : values.dither ? 'on' : 'off';
+                else if (control.type === 'checkbox') control.checked = values[key];
+                else control.value = values[key];
+            }
+        };
+        sync(settings);
+        for (const [key, control] of Object.entries(controls)) {
+            control.onchange = () => {
+                if (key === 'preset' && Object.hasOwn(presets, control.value)) {
+                    [controls.maxSide.value, controls.fps.value] = presets[control.value];
+                }
+                const next = read();
+                sync(next);
+                onChange?.(next);
+            };
+        }
+        return { read, reset: () => sync(GifPreferences.normalize()) };
+    }
+
     editGifRange(source) {
         return this.withDialog(() => this.renderGifRange(source));
     }
 
     renderGifRange({ url, duration, maxSeconds, settings = {} }) {
+        let gifSettings = GifPreferences.normalize({ ...settings, maxSeconds: maxSeconds ?? settings.maxSeconds });
+        maxSeconds = gifSettings.maxSeconds;
         const t = (key, params) => this.t(key, params);
         const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
         const fmt = t => {
@@ -2489,7 +2881,7 @@ class UIManager {
                 <header class="tmd-dlg-head">
                     <h2>${t('trim_title')}</h2>
                     <span class="tmd-chip">${t('source')} ${fmt(duration)}</span>
-                    <span class="tmd-chip">${t('max')} ${maxSeconds}s</span>
+                    <div class="tmd-trim-limit-field"></div>
                     <button type="button" class="tmd-x" data-action="cancel" aria-label="${t('close')}">${UIManager.closeIcon}</button>
                 </header>
                 <div class="tmd-trim-viewer"><video playsinline muted preload="auto" aria-label="${t('preview')}"></video><span class="tmd-trim-tc">00:00.00</span></div>
@@ -2520,14 +2912,10 @@ class UIManager {
                             <div class="tmd-trim-grip" data-drag="start" role="slider" tabindex="0" aria-label="${t('in_point')}"></div>
                             <div class="tmd-trim-grip" data-drag="end" role="slider" tabindex="0" aria-label="${t('out_point')}"></div>
                         </div>
-                        <div class="tmd-trim-head" data-drag="seek" role="slider" tabindex="0" aria-label="${t('playhead')}" aria-valuemin="0" aria-valuemax="${duration.toFixed(2)}"></div>
+                    <div class="tmd-trim-head" data-drag="seek" role="slider" tabindex="0" aria-label="${t('playhead')}"></div>
                     </div>
                 </div>
-                <div class="tmd-trim-options" role="group" aria-label="${t('options')}">
-                    <span>${t('options')}</span>
-                    <button type="button" data-cmd="dither" class="tmd-toggle" title="${t('dither_title')}" aria-pressed="false">${t('dither')}</button>
-                    <button type="button" data-cmd="tolerance" class="tmd-toggle" title="${t('tolerance_title')}" aria-pressed="false">${t('tolerance')}</button>
-                </div>
+                <div class="tmd-trim-options tmd-gif-fields" role="group" aria-label="${t('options')}"></div>
                 <div class="tmd-trim-status"><span data-info></span><span class="tmd-trim-warning" role="status" aria-live="polite"></span></div>
                 <footer class="tmd-dlg-foot">
                     <span class="tmd-trim-keys">${t('keys')}</span>
@@ -2546,17 +2934,11 @@ class UIManager {
             let settled = false, loop = true, playingSelection = false, drag = null, profile = null, strip = null;
             // Step by one output GIF frame, the unit that matters for the result.
             const nudge = event => event?.shiftKey ? 1 : 1 / (profile?.fps || GifConverter.fps);
-            const gifSettings = { dither: Boolean(settings.dither), tolerance: Boolean(settings.tolerance) };
-            const syncToggles = () => {
-                for (const key of Object.keys(gifSettings)) {
-                    const button = $(`[data-cmd="${key}"]`);
-                    button.classList.toggle('tmd-on', gifSettings[key]);
-                    button.setAttribute('aria-pressed', String(gifSettings[key]));
-                }
-            };
 
             const render = (message = '') => {
                 const { start, end } = selected, length = end - start;
+                head.setAttribute('aria-valuemin', start.toFixed(2));
+                head.setAttribute('aria-valuemax', end.toFixed(2));
                 sel.style.left = shadeLeft.style.width = grips.start.style.left = pct(start);
                 sel.style.width = pct(length);
                 grips.end.style.left = shadeRight.style.left = pct(end);
@@ -2565,7 +2947,8 @@ class UIManager {
                 }
                 lengthTag.textContent = `${length.toFixed(2)}s`;
                 info.textContent = profile
-                    ? t('output', { w: profile.width, h: profile.height, fps: profile.fps, frames: Math.max(1, Math.ceil(length * profile.fps)) })
+                    ? t('output', { w: profile.width, h: profile.height, fps: profile.fps, frames: Math.max(1, Math.ceil(length * profile.fps)) }) +
+                      (gifSettings.targetBytes ? ' · ' + t('targetHint') : '')
                     : '';
                 warning.textContent = message;
                 dialog.classList.toggle('tmd-trim-limit', Boolean(message));
@@ -2583,20 +2966,47 @@ class UIManager {
                 }
             };
             const syncHead = () => {
-                const time = video.currentTime || 0;
+                // Playback can tick past Out before the next animation frame.
+                const time = GifTrimRange.clampPlayhead(selected, video.currentTime);
                 head.style.left = pct(time);
                 timecode.textContent = fmt(time);
                 head.setAttribute('aria-valuenow', time.toFixed(2));
                 head.setAttribute('aria-valuetext', fmt(time));
             };
             const stop = () => { playingSelection = false; video.pause(); };
-            const seek = time => { stop(); video.currentTime = clamp(time, 0, duration); syncHead(); };
+            const seek = time => {
+                stop();
+                const position = GifTrimRange.clampPlayhead(selected, time);
+                if (video.currentTime !== position) video.currentTime = position;
+                syncHead();
+            };
+            this.gifControls($('.tmd-trim-options'), gifSettings, {
+                limitSlot: $('.tmd-trim-limit-field'),
+                onChange: next => {
+                    gifSettings = next;
+                    let message = '';
+                    if (next.maxSeconds !== maxSeconds) {
+                        stop();
+                        const length = selected.end - selected.start;
+                        // Follow the limit when it defined the end; preserve user-trimmed clips.
+                        if (length > next.maxSeconds || Math.abs(length - maxSeconds) < 1e-6) {
+                            selected.end = Math.min(duration, selected.start + next.maxSeconds);
+                        }
+                        maxSeconds = next.maxSeconds;
+                        seek(video.currentTime);
+                        if (length > maxSeconds) message = t('limit', { n: maxSeconds });
+                    }
+                    if (video.videoWidth) profile = GifConverter.profiles(video, gifSettings)[0];
+                    render(message);
+                }
+            });
             const apply = (part, value, base = selected, follow = true) => {
                 const next = GifTrimRange.adjust(base, part, value, duration, maxSeconds);
                 selected = { start: next.start, end: next.end };
                 render(next.limited ? t('limit', { n: maxSeconds }) : '');
                 // Dragging a grip previews that edge, as editing software does.
                 if (follow) seek(part === 'end' || part === 'out' ? selected.end : selected.start);
+                else syncHead();
             };
             const play = async () => {
                 if (!video.paused) return stop();
@@ -2617,8 +3027,6 @@ class UIManager {
             };
             const commands = {
                 play,
-                dither: () => { gifSettings.dither = !gifSettings.dither; syncToggles(); },
-                tolerance: () => { gifSettings.tolerance = !gifSettings.tolerance; syncToggles(); },
                 toIn: () => seek(selected.start),
                 toOut: () => seek(selected.end),
                 back: event => seek(video.currentTime - nudge(event)),
@@ -2672,7 +3080,7 @@ class UIManager {
                 field.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); field.blur(); } };
             }
             dialog.onkeydown = event => {
-                if (event.target.matches('input') || event.ctrlKey || event.metaKey || event.altKey) return;
+                if (event.target.matches('input,select') || event.ctrlKey || event.metaKey || event.altKey) return;
                 if (event.target.closest('button') && [' ', 'Enter'].includes(event.key)) return;
                 const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
                 const part = event.target.closest('[data-drag]')?.dataset.drag;
@@ -2725,7 +3133,7 @@ class UIManager {
                 else playingSelection = false;
             };
             video.onseeked = syncHead;
-            video.onloadedmetadata = () => { profile = GifConverter.profiles(video)[0]; render(); drawStrip(); };
+            video.onloadedmetadata = () => { profile = GifConverter.profiles(video, gifSettings)[0]; render(); drawStrip(); };
             video.onerror = () => finish(null, Utils.fail('PREVIEW_FAILED'));
             confirm.onclick = () => { if (selected.end > selected.start) finish({ ...selected, settings: { ...gifSettings } }); };
             dialog.querySelectorAll('[data-action="cancel"]').forEach(button => { button.onclick = () => finish(null); });
@@ -2735,7 +3143,6 @@ class UIManager {
             try {
                 render();
                 syncHead();
-                syncToggles();
                 dialog.showModal();
                 video.src = url;
             } catch (error) { finish(null, error); }
@@ -2961,6 +3368,7 @@ class UIManager {
 
         langSelect.onchange = async () => {
             await this.app.storage.setSetting('tmd_lang', langSelect.value);
+            this.refreshGifButtons();
             wapper.remove();
             this.showModal(currentView);
         };
@@ -2994,7 +3402,8 @@ class UIManager {
         closeBtn.onclick = () => wapper.remove();
 
         let historyContainer = $element(dialog, 'div', 'tmd-modal-content');
-        let settingsContainer = $element(dialog, 'div', 'tmd-modal-settings');
+        const settingsPanel = $element(dialog, 'div', 'tmd-modal-settings');
+        const settingsContainer = $element(settingsPanel, 'div', 'tmd-settings-scroll');
         let top_settings_row = $element(settingsContainer, 'div', 'tmd-pattern-header');
         top_settings_row.style.alignItems = 'center';
 
@@ -3024,20 +3433,6 @@ class UIManager {
         shortcut_enabled_input.checked = this.app.storage.shortcutEnabledFlag;
         $element(shortcut_enabled_label, 'span', '', dialogLang.enable_shortcut || 'Enable Keyboard Shortcut');
 
-        let gif_dither_label = $element(left_checkbox_group, 'label', 'tmd-checkbox-label');
-        gif_dither_label.style.marginBottom = '0';
-        let gif_dither_input = $element(gif_dither_label, 'input');
-        gif_dither_input.type = 'checkbox';
-        gif_dither_input.checked = this.app.storage.gifDitherFlag;
-        $element(gif_dither_label, 'span', '', dialogLang.gif_dither || 'GIF dithering');
-
-        let gif_tolerance_label = $element(left_checkbox_group, 'label', 'tmd-checkbox-label');
-        gif_tolerance_label.style.marginBottom = '0';
-        let gif_tolerance_input = $element(gif_tolerance_label, 'input');
-        gif_tolerance_input.type = 'checkbox';
-        gif_tolerance_input.checked = this.app.storage.gifToleranceFlag;
-        $element(gif_tolerance_label, 'span', '', dialogLang.gif_tolerance || 'GIF tolerant diff');
-
         let shortcut_label = $element(top_settings_row, 'div', 'tmd-pattern-label');
         shortcut_label.style.marginBottom = '0';
         shortcut_label.innerHTML = `${dialogLang.shortcut || 'Shortcut:'}`;
@@ -3053,6 +3448,15 @@ class UIManager {
         };
         shortcut_enabled_input.addEventListener('change', updateShortcutState);
         updateShortcutState();
+
+        const gifSection = $element(settingsContainer, 'section', 'tmd-gif-settings');
+        const gifHeading = $element(gifSection, 'div', 'tmd-pattern-header');
+        $element(gifHeading, 'h4', 'tmd-pattern-label', this.t('options'));
+        const resetGif = $element(gifHeading, 'button', 'tmd-btn-reset', this.t('resetGif'));
+        const gifFields = $element(gifSection, 'div', 'tmd-gif-fields');
+        const gifOptions = this.gifControls(gifFields, this.app.storage.gifSettings);
+        resetGif.onclick = gifOptions.reset;
+        $element(gifSection, 'p', 'tmd-gif-help', this.t('defaultsHint'));
 
         let pattern_header = $element(settingsContainer, 'div', 'tmd-pattern-header');
         pattern_header.style.marginTop = '20px';
@@ -3184,7 +3588,8 @@ class UIManager {
         preview_title.style.marginTop = '15px';
         let preview_box = $element(settingsContainer, 'div', 'tmd-preview-box');
         let preview_error = $element(settingsContainer, 'div', 'tmd-preview-error', dialogLang.empty_pattern || 'Empty');
-        let saveSettingsBtn = $element(settingsContainer, 'button', 'tmd-btn-save', dialogLang.save || 'Save');
+        const settingsFooter = $element(settingsPanel, 'div', 'tmd-settings-footer');
+        const saveSettingsBtn = $element(settingsFooter, 'button', 'tmd-btn-save', dialogLang.save || 'Save');
 
         const updatePreview = () => {
             let val = pattern_input.value.trim();
@@ -3225,7 +3630,7 @@ class UIManager {
                 let histLen = this.app.storage.history ? this.app.storage.history.length : 0;
                 titleEl.innerText = `${this.lang.history || 'History'} (${histLen})`;
                 backBtn.style.display = 'none'; settingsBtn.style.display = 'flex'; clearBtn.style.display = 'flex';
-                historyContainer.style.display = 'block'; settingsContainer.style.display = 'none';
+                historyContainer.style.display = 'block'; settingsPanel.style.display = 'none';
 
                 historyContainer.innerHTML = '';
                 if (histLen === 0) {
@@ -3272,7 +3677,7 @@ class UIManager {
             } else {
                 titleEl.innerText = dialogLang.title || 'Settings';
                 backBtn.style.display = 'flex'; settingsBtn.style.display = 'none'; clearBtn.style.display = 'none';
-                historyContainer.style.display = 'none'; settingsContainer.style.display = 'block';
+                historyContainer.style.display = 'none'; settingsPanel.style.display = 'grid';
             }
         };
 
@@ -3291,8 +3696,8 @@ class UIManager {
             await this.app.storage.setSetting('save_history', save_history_input.checked);
             await this.app.storage.setSetting('auto_bookmark', auto_bookmark_input.checked);
             await this.app.storage.setSetting('shortcut_enabled', shortcut_enabled_input.checked);
-            await this.app.storage.setSetting('gif_dither', gif_dither_input.checked);
-            await this.app.storage.setSetting('gif_tolerance', gif_tolerance_input.checked);
+            await this.app.storage.saveGifSettings(gifOptions.read());
+            this.refreshGifButtons();
             await this.app.storage.setSetting('filename', pattern_input.value);
             await this.app.storage.setSetting('shortcut_key', shortcut_input.value);
 
@@ -3304,20 +3709,55 @@ class UIManager {
         updateView();
     }
 
+    getArticleStatusId(article) {
+        // Video attribution can precede the detail post's own timestamp.
+        let mediaId;
+        for (const link of article.querySelectorAll('a[href*="/status/"]')) {
+            const owner = link.closest('article, [role="group"], [data-testid="videoPlayer"], [data-testid="tweetText"], div[role="link"]');
+            if (owner !== article) continue;
+            const match = link.pathname.match(/\/status\/(\d+)(\/(?:photo|video)\/\d+)?\/?$/);
+            if (!match) continue;
+            if (!match[2]) return match[1];
+            mediaId ??= match[1];
+        }
+        return mediaId;
+    }
+
+    getArticleActionBar(article) {
+        if (this.app.isTweetDeck) return article.querySelector('ul.tweet-actions, ul.tweet-detail-actions');
+
+        // Players and scrubbers are groups too. Only use this post's own controls.
+        const actions = 'button.x-engagement-button, [data-testid="reply"], [data-testid="like"], [data-testid="unlike"], [data-testid="retweet"], [data-testid="unretweet"]';
+        for (const action of article.querySelectorAll(actions)) {
+            const bar = action.closest('[role="group"]');
+            if (bar?.closest('article') === article) return bar;
+        }
+    }
+
     addButtonsToArticle(article) {
-        if (article.dataset.detected) return;
-        const statusLink = article.querySelector('a[href*="/status/"]');
-        if (!statusLink) return;
-        article.dataset.detected = 'true';
-        const status_id = statusLink.href.split('/status/').pop().split(/[/?#]/).shift();
-        let btn_share = null;
+        const status_id = this.getArticleStatusId(article);
+        if (!status_id) return;
+        const actionBar = this.getArticleActionBar(article);
+        let btn_down = actionBar?.querySelector(':scope > .tmd-action');
+        let gifButton = actionBar?.querySelector(':scope > .tmd-gif');
+        if (btn_down?.dataset.tmdStatus !== status_id) {
+            btn_down?.remove();
+            gifButton?.remove();
+            btn_down = gifButton = null;
+        }
+        const imgs = Array.from(article.querySelectorAll('a[href*="/photo/"]')).filter(img => img.closest('article') === article);
+        if (btn_down && gifButton && imgs.length < 2) return;
 
         let retweeter_name = '';
         let retweeter_id = '';
 
-        let media = article.querySelector(['video', '[data-testid="videoPlayer"]', 'a[href*="/photo/1"]', 'div[role="progressbar"]', 'button[data-testid="playButton"]', 'a[href="/settings/content_you_see"]', 'div.media-image-container', 'div.media-preview-container', 'div[aria-labelledby]>div:first-child>div[role="button"][tabindex="0"]'].join(','));
-        if (media) {
-
+        const media = article.querySelector(['video', '[data-testid="videoPlayer"]', 'a[href*="/photo/1"]', 'div[role="progressbar"]', 'button[data-testid="playButton"]', 'a[href="/settings/content_you_see"]', 'div.media-image-container', 'div.media-preview-container', 'div[aria-labelledby]>div:first-child>div[role="button"][tabindex="0"]'].join(','));
+        if (!media) return;
+        const is_exist = this.app.storage.isDownloaded(status_id);
+        const bookmark = () => {
+            if (this.app.storage.autoBookmarkFlag) this.getArticleActionBar(article)?.querySelector('button[data-testid="bookmark"]')?.click();
+        };
+        if (actionBar) {
             let socialContext = article.querySelector('[data-testid="socialContext"]');
             if (socialContext) {
                 let rawText = socialContext.textContent.trim();
@@ -3327,48 +3767,41 @@ class UIManager {
                 retweeter_id = href ? href.replace('/', '') : '';
             }
 
-            const actionBar = article.querySelector('div[role="group"]:last-of-type, ul.tweet-actions, ul.tweet-detail-actions');
-            btn_share = actionBar ? Array.from(actionBar.querySelectorAll(':scope>div>div, li.tweet-action-item>a, li.tweet-detail-action-item>a')).pop()?.parentNode : null;
-        }
-        if (media && btn_share) {
-            let btn_down = btn_share.cloneNode(true);
-
-            btn_down.querySelector('button')?.removeAttribute('disabled');
-            if (this.app.isTweetDeck) {
-                btn_down.firstElementChild.innerHTML = `<svg viewBox="0 0 24 24" style="width: 18px; height: 18px;">${Config.svg}</svg>`;
-                btn_down.firstElementChild.removeAttribute('rel');
-                btn_down.classList.replace("pull-left", "pull-right");
-            } else {
-                btn_down.querySelector('svg').innerHTML = Config.svg;
+            if (!btn_down) {
+                btn_down = document.createElement('button');
+                btn_down.type = 'button';
+                btn_down.className = 'tmd-down tmd-action';
+                if (this.app.isTweetDeck) btn_down.classList.add('pull-right');
+                btn_down.dataset.tmdStatus = status_id;
+                btn_down.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">${Config.svg}</svg>`;
+                this.setButtonStatus(btn_down, is_exist ? 'exist' : 'download', is_exist ? this.lang.completed : this.lang.download);
+                btn_down.setAttribute('aria-label', btn_down.title);
+                btn_down.onclick = event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (btn_down.classList.contains('loading')) return;
+                    this.app.handleDownloadClick(btn_down, status_id, is_exist, null, retweeter_name, retweeter_id);
+                    bookmark();
+                };
+                actionBar.appendChild(btn_down);
             }
-
-            let is_exist = this.app.storage.isDownloaded(status_id);
-            this.setButtonStatus(btn_down, 'tmd-down');
-            this.setButtonStatus(btn_down, is_exist ? 'exist' : 'download', is_exist ? this.lang.completed : this.lang.download);
-
-            btn_share.parentNode.insertBefore(btn_down, btn_share.nextSibling);
-            this.addGifButton(btn_down, gifButton => this.app.handleDownloadClick(
-                gifButton, status_id, is_exist, null, retweeter_name, retweeter_id, { videoGif: true }
-            ));
-            btn_down.onclick = () => {
-                this.app.handleDownloadClick(btn_down, status_id, is_exist, null, retweeter_name, retweeter_id);
-
-                if (this.app.storage.autoBookmarkFlag) {
-                    // let bookmarkBtn = article.querySelector('[data-testid="bookmark"]');
-                    let bookmarkBtn = btn_share.parentNode.querySelector('button[data-testid="bookmark"]');
-                    if (bookmarkBtn) {
-                        bookmarkBtn.click();
-                    }
-                }
-            };
+            if (!gifButton) {
+                this.addGifButton(btn_down, button => this.app.handleDownloadClick(
+                    button, status_id, is_exist, null, retweeter_name, retweeter_id, { videoGif: true }
+                ));
+            }
         }
 
-        let imgs = article.querySelectorAll('a[href*="/photo/"]');
         if (imgs.length > 1) {
             imgs.forEach(img => {
-                let index = img.href.split('/status/').pop().split('/').pop();
-                let is_exist = this.app.storage.isDownloaded(status_id);
+                const index = img.pathname.split('/').pop();
+                if (!/^\d+$/.test(index)) return;
+                const previous = img.parentNode.querySelector(`:scope > .tmd-img[data-tmd-index="${index}"]`);
+                if (previous?.dataset.tmdStatus === status_id) return;
+                previous?.remove();
                 let btn_down = document.createElement('div');
+                btn_down.dataset.tmdIndex = index;
+                btn_down.dataset.tmdStatus = status_id;
 
                 btn_down.innerHTML = `<div><div><svg viewBox="0 0 24 24" style="width: 18px; height: 18px;">${Config.svg}</svg></div></div>`;
                 btn_down.classList.add('tmd-down', 'tmd-img');
@@ -3379,13 +3812,7 @@ class UIManager {
                     e.preventDefault();
                     this.app.handleDownloadClick(btn_down, status_id, is_exist, index, retweeter_name, retweeter_id);
 
-                    if (this.app.storage.autoBookmarkFlag && btn_share) {
-                        // let bookmarkBtn = article.querySelector('[data-testid="bookmark"]');
-                        let bookmarkBtn = btn_share.parentNode.querySelector('button[data-testid="bookmark"]');
-                        if (bookmarkBtn) {
-                            bookmarkBtn.click();
-                        }
-                    }
+                    bookmark();
                 };
             });
         }
@@ -3393,17 +3820,22 @@ class UIManager {
 
     addButtonsToMediaList(listitems) {
         listitems.forEach(li => {
-            if (li.dataset.tmdDetected === 'true') return;
+            if (li.closest('article') || li.querySelector('article')) return;
             let statusLink = li.querySelector('a[href*="/status/"]');
             if (!statusLink || !statusLink.href) return;
-            li.dataset.tmdDetected = 'true';
 
             let status_id = statusLink.href.split('/status/').pop().split(/[\/\?#]/).shift();
+            const existing = li.querySelector(':scope > .tmd-media:not(.tmd-gif)');
+            const gif = li.querySelector(':scope > .tmd-gif');
+            if (existing?.dataset.tmdStatus === status_id && gif) return;
+            existing?.remove();
+            gif?.remove();
             let is_exist = this.app.storage.isDownloaded(status_id);
 
             let btn_down = document.createElement('div');
             btn_down.innerHTML = `<div><div><svg viewBox="0 0 24 24" style="width: 18px; height: 18px;">${Config.svg}</svg></div></div>`;
             btn_down.classList.add('tmd-down', 'tmd-media');
+            btn_down.dataset.tmdStatus = status_id;
             this.setButtonStatus(btn_down, is_exist ? 'exist' : 'download', is_exist ? this.lang.completed : this.lang.download);
 
             li.appendChild(btn_down);
@@ -3440,7 +3872,8 @@ class TwitterMediaDownloaderApp {
         });
 
         document.addEventListener('keydown', e => {
-            if (['INPUT', 'TEXTAREA'].includes(e.target.tagName) || e.target.isContentEditable || e.target.closest?.('dialog')) return;
+            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable ||
+                e.target.closest?.('dialog, .tmd-modal-wrapper')) return;
 
             if (this.storage.shortcutEnabledFlag && this.storage.shortcutKey && e.key.toUpperCase() === this.storage.shortcutKey.toUpperCase()) {
                 let container = window.tmdHoveredContainer;
@@ -3465,13 +3898,32 @@ class TwitterMediaDownloaderApp {
             }
         });
 
-        new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(node => {
-            if (node.nodeType !== 1) return;
-            const articles = node.tagName === 'ARTICLE' ? [node] : [...node.querySelectorAll('article'), node.closest('article')].filter(Boolean);
-            articles.forEach(article => this.ui.addButtonsToArticle(article));
-            let listitems = node.tagName === 'LI' && node.getAttribute('role') === 'listitem' && [node] || node.tagName === 'DIV' && node.querySelectorAll('li[role="listitem"]');
-            if (listitems) this.ui.addButtonsToMediaList(listitems);
-        }))).observe(document.body, { childList: true, subtree: true });
+        // X can hydrate an existing post or replace just its toolbar. Reconcile
+        // each affected post once per batch, including removal-only changes.
+        const containers = 'article, li[role="listitem"]';
+        const scan = nodes => {
+            const listitems = [];
+            nodes.forEach(node => {
+                if (!node.isConnected) return;
+                if (node.tagName === 'ARTICLE') this.ui.addButtonsToArticle(node);
+                else listitems.push(node);
+            });
+            if (listitems.length) this.ui.addButtonsToMediaList(listitems);
+        };
+        new MutationObserver(mutations => {
+            const changed = new Set();
+            for (const mutation of mutations) {
+                const parent = mutation.target.closest('article') || mutation.target.closest('li[role="listitem"]');
+                if (parent) changed.add(parent);
+                for (const node of mutation.addedNodes) {
+                    if (node.nodeType !== 1) continue;
+                    if (node.matches(containers)) changed.add(node);
+                    node.querySelectorAll(containers).forEach(item => changed.add(item));
+                }
+            }
+            scan(changed);
+        }).observe(document.body, { childList: true, subtree: true, attributeFilter: ['href', 'role', 'data-testid'] });
+        scan(document.querySelectorAll(containers));
     }
 
     async handleDownloadClick(btn, status_id, is_exist, index, retweeter_name = 'unknown', retweeter_id = 'unknown', options = {}) {
@@ -3543,11 +3995,21 @@ class TwitterMediaDownloaderApp {
                 const info = { ...baseInfo };
                 const isVideoGif = options.videoGif && media.type === 'video';
                 const isGif = media.type === 'animated_gif' || Boolean(isVideoGif);
+                const preferences = GifPreferences.normalize(this.storage.gifSettings);
                 let mp4Variants = media.video_info?.variants?.filter(n => n.content_type === 'video/mp4') || [];
                 const gifVariant = media.type === 'animated_gif' && media.video_info?.variants?.find(n => n.content_type === 'image/gif');
-                info.url = media.type === 'photo'
-                    ? media.media_url_https + ':orig'
-                    : (gifVariant?.url || (mp4Variants.length > 0 ? (isGif ? MediaSize.gifVariant(mp4Variants, GifConverter.maxSide) : mp4Variants.reduce((a, b) => (a.bitrate || 0) >= (b.bitrate || 0) ? a : b)).url : (isGif ? null : media.video_info?.variants?.[0]?.url)));
+                const source = mp4Variants.length && isGif && !gifVariant?.url
+                    ? MediaSize.gifVariant(mp4Variants, isVideoGif ? preferences.maxSide : GifConverter.maxSide,
+                        isVideoGif ? preferences.sourceQuality : 'economy')
+                    : null;
+                if (media.type === 'photo') {
+                    info.url = media.media_url_https + ':orig';
+                } else if (isGif) {
+                    info.url = gifVariant?.url || source?.url;
+                } else {
+                    const best = mp4Variants.reduce((a, b) => !a || (b.bitrate || 0) > (a.bitrate || 0) ? b : a, null);
+                    info.url = best?.url || media.video_info?.variants?.[0]?.url;
+                }
 
                 if (!info.url) {
                     hasFailed = true;
@@ -3577,20 +4039,21 @@ class TwitterMediaDownloaderApp {
 
                 this.queue.add({
                     url: info.url, name: info.out, gif: isGif,
-                    gifOptions: isGif ? {
-                        chooseSize,
-                        dither: this.storage.gifDitherFlag,
-                        tolerance: this.storage.gifToleranceFlag,
-                        ...(isVideoGif ? { maxSeconds: 15, requireVideo: true,
-                            editRange: async source => {
-                                const range = await this.ui.editGifRange(source);
-                                // Toggles changed in the editor become the new defaults, as in Settings.
-                                if (range?.settings) {
-                                    await this.storage.setSetting('gif_dither', range.settings.dither);
-                                    await this.storage.setSetting('gif_tolerance', range.settings.tolerance);
-                                }
-                                return range;
-                            } } : {})
+                    gifFallbacks: isVideoGif && preferences.sourceQuality === 'quality'
+                        ? [...new Set(mp4Variants.filter(v => v.url && v.url !== source?.url && v.bitrate < source?.bitrate)
+                            .sort((a, b) => b.bitrate - a.bitrate).map(v => v.url))] : undefined,
+                    gifOptions: isVideoGif ? {
+                        ...preferences, chooseSize, requireVideo: true,
+                        editRange: async details => {
+                            const range = await this.ui.editGifRange(details);
+                            if (range?.settings) {
+                                await this.storage.saveGifSettings(range.settings);
+                                this.ui.refreshGifButtons?.();
+                            }
+                            return range;
+                        }
+                    } : isGif ? {
+                        chooseSize, dither: preferences.dither, compression: preferences.compression
                     } : undefined,
                     videoOptions: hasVideoSizes ? {
                         variants: mp4Variants, duration: Number(media.video_info?.duration_millis) / 1000, chooseSize,

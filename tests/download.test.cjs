@@ -9,8 +9,8 @@ const sandbox = {
     GM_download: () => {},
 };
 vm.createContext(sandbox);
-vm.runInContext(script.replace('new TwitterMediaDownloaderApp().init();', '') + '\nthis.test = { MediaSize, GifConverter, GifRunner, FrameGrabber, FrameDiff, GifWriter, Config, Utils, createGifCore, GifTrimRange, DownloadQueue, TwitterAPI, TwitterMediaDownloaderApp, UIManager, TmdGifenc };', sandbox);
-const { MediaSize, GifConverter, GifRunner, FrameGrabber, FrameDiff, GifWriter, Config, Utils, createGifCore, GifTrimRange, DownloadQueue, TwitterAPI, TwitterMediaDownloaderApp, UIManager, TmdGifenc } = sandbox.test;
+vm.runInContext(script.replace('new TwitterMediaDownloaderApp().init();', '') + '\nthis.test = { MediaSize, GifPreferences, GifConverter, GifRunner, FrameGrabber, FrameDiff, GifWriter, Config, Utils, createGifCore, GifTrimRange, DownloadQueue, TwitterAPI, TwitterMediaDownloaderApp, UIManager, TmdGifenc };', sandbox);
+const { MediaSize, GifPreferences, GifConverter, GifRunner, FrameGrabber, FrameDiff, GifWriter, Config, Utils, createGifCore, GifTrimRange, DownloadQueue, TwitterAPI, TwitterMediaDownloaderApp, UIManager, TmdGifenc } = sandbox.test;
 let passed = 0;
 async function check(name, run) { await run(); passed++; console.log('PASS', name); }
 const media = (type, id) => ({ type, media_url_https: `https://pbs.twimg.com/media/${id}.jpg`, video_info: { variants: [
@@ -18,15 +18,17 @@ const media = (type, id) => ({ type, media_url_https: `https://pbs.twimg.com/med
     { content_type: 'video/mp4', bitrate: 100, url: `https://video.twimg.com/${id}-low.mp4` },
     { content_type: 'video/mp4', bitrate: 500, url: `https://video.twimg.com/${id}-high.mp4` },
 ] } });
-async function plan(medias, options = {}) {
+async function plan(medias, options = {}, gifSettings) {
     const tasks = [], statuses = [], history = [], notices = [];
     TwitterAPI.fetchTweetJson = async () => ({ legacy: { created_at: '2026-09-17T00:00:00Z', extended_entities: { media: medias } }, core: { user_results: { result: { legacy: { name: 'Tester', screen_name: 'tester' } } } } });
     const app = new TwitterMediaDownloaderApp();
-    app.storage = { filenamePattern: '{file-type}-{index}.{file-ext}', saveHistoryFlag: true, addHistory: async item => history.push(item) };
+    app.storage.filenamePattern = '{file-type}-{index}.{file-ext}';
+    app.storage.addHistory = async item => history.push(item);
+    if (gifSettings) app.storage.gifSettings = GifPreferences.normalize(gifSettings);
     app.ui = { setButtonStatus: (btn, status) => statuses.push(status), showNotice: text => notices.push(text), updateHistoryCount() {}, errorText: UIManager.prototype.errorText, t: UIManager.prototype.t, getLang: () => Config.language.en, lang: Config.language.en };
     app.queue = { add: task => tasks.push(task) };
     await app.handleDownloadClick({ classList: { contains: () => false }, dataset: {} }, '123', false, null, 'unknown', 'unknown', options);
-    return { tasks, statuses, history, notices };
+    return { tasks, statuses, history, notices, app };
 }
 
 // Walk GIF blocks independently of the encoder to verify frames and timing.
@@ -78,6 +80,49 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
 }
 
 (async () => {
+    await check('trim boundaries follow the configured duration and reject invalid preferences', async () => {
+        for (const [raw, limit] of [['', 15], [NaN, 15], [0, 1], [26.8, 27], [999, 120]]) {
+            const { maxSeconds } = GifPreferences.normalize({ maxSeconds: raw });
+            assert.equal(maxSeconds, limit);
+            const range = GifTrimRange.adjust({ start: 5, end: 6 }, 'end', 150, 180, maxSeconds);
+            assert.equal(range.end, 5 + limit);
+            assert.equal(range.limited, true);
+            GifConverter.validateRange(range, 180, maxSeconds);
+            assert.throws(() => GifConverter.validateRange({ start: 5, end: range.end + .01 }, 180, maxSeconds), e => e.code === 'TOO_LONG');
+        }
+    });
+    await check('automatic dithering targets smooth gradients while explicit choices override detection', async () => {
+        assert.equal(GifPreferences.normalize().dither, 'auto');
+        const core = createGifCore(TmdGifenc);
+        const rgba = new Uint8Array(256 * 256 * 4).fill(255);
+        const spreadFor = spread => core.buildPalette({ frames: [rgba.buffer], width: 256, height: 256, spread }).spread;
+        assert.equal(spreadFor('auto'), 0, 'a solid color already fits the palette');
+        assert.equal(spreadFor(GifConverter.ditherSpread), GifConverter.ditherSpread);
+        for (let y = 0, i = 0; y < 256; y++) {
+            for (let x = 0; x < 256; x++, i += 4) {
+                rgba[i] = x;
+                rgba[i + 1] = y;
+                rgba[i + 2] = 128;
+            }
+        }
+        assert.equal(spreadFor('auto'), 8, 'a smooth two-axis gradient exceeds the palette');
+        assert.equal(spreadFor(0), 0);
+    });
+    await check('GIF preferences migrate old toggles and persist independently of earlier defaults', async () => {
+        const values = new Map([['gif_dither', true], ['gif_tolerance', true]]);
+        sandbox.GM_getValue = async (key, fallback) => values.has(key) ? values.get(key) : fallback;
+        sandbox.GM_setValue = async (key, value) => values.set(key, value);
+        const store = new TwitterMediaDownloaderApp().storage;
+        await store.init();
+        assert.equal(store.gifSettings.dither, true);
+        assert.equal(store.gifSettings.compression, 'strong');
+        const settings = { maxSeconds: 28, maxSide: 960, fps: 30, targetBytes: 5 * 1024 * 1024,
+            sourceQuality: 'highest', compression: 'light', dither: false, alwaysEdit: true };
+        await store.saveGifSettings(settings);
+        const reloaded = new TwitterMediaDownloaderApp().storage;
+        await reloaded.init();
+        assert.deepEqual({ ...reloaded.gifSettings }, settings);
+    });
     await check('timeline endpoints stop expansion at 15s and allow immediate inward movement', async () => {
         const range = { start: 10, end: 20 };
         const right = GifTrimRange.adjust(range, 'end', 29, 60, 15);
@@ -89,6 +134,28 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         assert.equal(inward.end, 24.9); assert.equal(inward.limited, false);
         const inwardLeft = GifTrimRange.adjust(left, 'start', 5.1, 60, 15);
         assert.equal(inwardLeft.start, 5.1); assert.equal(inwardLeft.limited, false);
+    });
+    await check('the playhead follows the current trim after shrinking, reversing a drag, and extending', async () => {
+        let range = { start: 5.25, end: 17.75 };
+        let time = 16.375;
+        const seek = value => GifTrimRange.clampPlayhead(range, value);
+        const drag = (part, value) => {
+            range = GifTrimRange.adjust(range, part, value, 45, 15);
+            time = seek(time);
+        };
+        drag('end', 11.75);
+        assert.equal(time, 11.75);
+        drag('move', 20.125);
+        assert.equal(time, 20.125);
+        drag('move', 4);
+        assert.equal(time, 10.5);
+        drag('start', 1.125);
+        drag('end', 14.875);
+        assert.equal(time, 10.5, 'extending the selection keeps a valid preview position');
+        assert.equal(seek(13 + 1 / 30), 13 + 1 / 30, 'newly exposed frames remain seekable without rounding');
+        assert.equal(seek(range.end + 1 / 30), 14.875);
+        assert.equal(seek(range.start - 1 / 30), 1.125);
+        for (const missing of [NaN, Infinity, -Infinity]) assert.equal(seek(missing), 1.125);
     });
     await check('moving a 15s selection preserves length and stops at source boundaries', async () => {
         const range = { start: 0, end: 15 };
@@ -216,6 +283,40 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         assertGifAnimation(Buffer.from(await animation.arrayBuffer()), 240, 16000);
         fakeVideo.duration = 1;
     });
+    await check('short-video editing can be cancelled, then saved settings apply to that same clip', async () => {
+        const settings = GifPreferences.normalize({ maxSeconds: 25, alwaysEdit: true });
+        const writes = [];
+        sandbox.GM_setValue = async (key, value) => writes.push([key, value]);
+        const { app, tasks } = await plan([media('video', 'v')], { videoGif: true }, settings);
+        const options = tasks[0].gifOptions;
+        const getImageData = context.getImageData;
+        fakeVideo.duration = 22;
+        try {
+            app.ui.editGifRange = () => null;
+            await assert.rejects(GifConverter.convert('cancel-edit', undefined, options), e => e.code === 'GIF_CANCELLED');
+            assert.equal(writes.length, 0);
+            assert.deepEqual({ ...app.storage.gifSettings }, { ...settings });
+
+            const selected = { ...settings, maxSeconds: 18, fps: 30, compression: 'off' };
+            app.ui.editGifRange = source => {
+                assert.equal(source.maxSeconds, 25);
+                assert.equal(source.settings.fps, 20);
+                return { start: 2, end: 20, settings: selected };
+            };
+            // Alternate black and white so every sampled frame must remain distinct.
+            const frames = [0, 255].map(v => new Uint8ClampedArray(Array(8).fill([v, v, v, 255]).flat()));
+            context.getImageData = () => ({ data: frames[Math.round(fakeVideo.currentTime * 30) % 2].slice() });
+            sampledTimes.length = 0;
+            const gif = await GifConverter.convert('edit', undefined, options);
+            assert.equal(assertGifAnimation(Buffer.from(await gif.arrayBuffer()), 540, 18000).frames, 540);
+            assert.ok(sampledTimes.every(time => time >= 2 && time < 20));
+            assert.deepEqual({ ...app.storage.gifSettings }, selected);
+            assert.ok(writes.some(([key]) => key === 'gif_settings'));
+            await assert.rejects(GifConverter.convert('over-limit', undefined, {
+                ...options, editRange: () => ({ start: 2, end: 20.01, settings: selected })
+            }), e => e.code === 'TOO_LONG');
+        } finally { fakeVideo.duration = 1; context.getImageData = getImageData; }
+    });
     await check('trim uses selected source offset, output duration, and the already fetched source', async () => {
         fakeVideo.duration = 45;
         sampledTimes.length = 0;
@@ -278,7 +379,27 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
             assertGifAnimation(Buffer.from(await blob.arrayBuffer()), 10, 1000);
             const dimensions = GifConverter.profiles({ videoWidth: 1920, videoHeight: 1080 });
             assert.deepEqual(Array.from(dimensions, p => [p.width, p.height, p.fps]), [[640,360,15],[480,270,12],[320,180,10]]);
+            const [portrait] = GifConverter.profiles({ videoWidth: 1080, videoHeight: 1920 }, { maxSide: 960, fps: 30 });
+            assert.deepEqual([portrait.width, portrait.height, portrait.fps], [540, 960, 30]);
+            const [small] = GifConverter.profiles({ videoWidth: 320, videoHeight: 180 }, { maxSide: 960, fps: 25 });
+            assert.deepEqual([small.width, small.height, small.fps], [320, 180, 25]);
         } finally { MediaSize.threshold = savedThreshold; }
+    });
+    await check('target size uses actual GIF bytes, retains duration, and rejects impossible budgets', async () => {
+        const options = { requireVideo: true, fps: 30, compression: 'off' };
+        const source = { videoWidth: 1280, videoHeight: 720 };
+        const [large] = GifConverter.profiles(source, options);
+        const reduced = GifConverter.smallerProfile(source, large, 0.5);
+        assert.ok(reduced.width < large.width);
+        assert.equal(reduced.fps, 30, 'reduce spatial resolution before frame rate');
+        const original = await GifConverter.convert('budget', undefined, options);
+        const targetBytes = original.size - 1;
+        const smaller = await GifConverter.convert('budget', undefined, { ...options, targetBytes });
+        assert.ok(smaller.size <= targetBytes);
+        assertGifAnimation(Buffer.from(await smaller.arrayBuffer()), 30, 1000);
+        await assert.rejects(GifConverter.convert('budget', undefined, {
+            ...options, alwaysEdit: true, editRange: () => ({ start: 0, end: 1, settings: { targetBytes: 2 } })
+        }), e => e.code === 'GIF_TARGET_TOO_SMALL');
     });
     await check('small GIFs skip the picker; cancelling a large estimate releases resources', async () => {
         await GifConverter.convert('small-gif', undefined, { chooseSize: () => assert.fail('No dialog under 10 MiB') });
@@ -314,12 +435,60 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         assert.equal(tolerant.apply(new Uint8Array([2]), colors, 5).empty, true);
         assert.equal(tolerant.apply(new Uint8Array([3]), colors, 5).empty, false);
     });
+    await check('adaptive compression suppresses flat noise while retaining subtle changes near an edge', async () => {
+        const colors = GifWriter.pack([[0,0,0], [5,5,5], [255,255,255]]);
+        const adaptive = new FrameDiff(11, 1, 10, true);
+        const row = color => Uint8Array.from([...Array(10).fill(color), 2]);
+        adaptive.apply(row(0), colors, 3);
+        const changed = adaptive.apply(row(1), colors, 3);
+        assert.deepEqual([changed.x, changed.width], [8, 2]);
+        assert.deepEqual(Array.from(changed.pixels), [1, 1]);
+    });
     await check('frame plans preserve selected offsets and centisecond timing', async () => {
         const {times, delays} = GifConverter.plan({start: 12, end: 14.5}, 2.5, 15);
         assert.equal(times.length, 38); assert.equal(times[0], 12);
         assert.ok(times.every(time => time >= 12 && time < 14.5));
         assert.equal(delays.reduce((sum, delay) => sum + delay, 0), 250);
         assert.ok(delays.every(delay => delay >= 2));
+    });
+    async function captureFrames(times, sourceFps, presented, lastFrame) {
+        const video = Object.assign(new EventTarget(), {
+            currentTime: times[0],
+            requestVideoFrameCallback(callback) { this.callback = callback; return 1; },
+            pause() { this.paused = true; },
+            async play() {
+                this.paused = false;
+                queueMicrotask(() => {
+                    for (const frame of presented) {
+                        if (this.paused) return;
+                        this.currentTime = frame / sourceFps;
+                        this.callback(0, { mediaTime: this.currentTime });
+                    }
+                    this.currentTime = lastFrame / sourceFps;
+                    this.dispatchEvent(new Event('ended'));
+                });
+            },
+        });
+        const grabber = new FrameGrabber(video, {});
+        const frames = [], seeks = [];
+        // A source frame is visible from its own timestamp until the following one.
+        grabber.draw = () => Uint8Array.of(Math.floor(video.currentTime * sourceFps + 1e-6));
+        grabber.seek = async time => { seeks.push(time); video.currentTime = time; return grabber.draw(); };
+        for await (const { rgba } of grabber.frames(times)) frames.push(rgba[0]);
+        return { frames, seeks };
+    }
+    await check('interrupted playback seeks the missing tail instead of repeating the last frame', async () => {
+        const { times } = GifConverter.plan({ start: 0 }, 1, 15);
+        const { frames, seeks } = await captureFrames(times, 30, [2], 29);
+        assert.deepEqual(frames, Array.from({ length: 15 }, (_, i) => i * 2));
+        assert.ok(seeks.includes(times.at(-1)));
+    });
+    await check('off-grid 10 fps trims sample the visible frame without skipping ahead', async () => {
+        for (const start of [1.05, 1.09]) {
+            const { times } = GifConverter.plan({ start }, 0.5, 10);
+            const { frames } = await captureFrames(times, 10, [11, 12, 13, 14, 15], 15);
+            assert.deepEqual(frames, [10, 11, 12, 13, 14], `clip starting at ${start}s`);
+        }
     });
     await check('HTTP failure propagates and subsequent conversion still works', async () => {
         sandbox.fetch = async () => new Response('', { status: 403 });
@@ -376,6 +545,44 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
     sandbox.setTimeout = (callback, ms, ...args) => ms === 60000
         ? cleanupJobs.push(callback) : setTimeout(callback, ms, ...args);
     sandbox.GM_download = () => assert.fail('Downloads must use the upstream Blob path');
+    await check('confirmed edits skip estimated and actual size prompts through download; direct conversions still ask', async () => {
+        const threshold = MediaSize.threshold, getImageData = context.getImageData;
+        const colors = [0, 255].map(v => new Uint8ClampedArray(Array(8).fill([v, v, v, 255]).flat()));
+        fakeVideo.duration = 4;
+        // The eight sampled pairs are static, while most intervening frames change.
+        context.getImageData = () => {
+            const frame = Math.round(fakeVideo.currentTime * 30);
+            return { data: colors[(frame % 17 === 1 ? frame - 1 : frame) % 2].slice() };
+        };
+        try {
+            for (const limit of [1, 2048]) {
+                MediaSize.threshold = limit;
+                const prompts = [], saves = [];
+                const chooseSize = ({ choices }) => { prompts.push(choices[0].estimated); return choices[0].id; };
+                const direct = await GifConverter.convert('direct', undefined, {
+                    requireVideo: true, fps: 30, chooseSize, editRange: () => assert.fail('short clip should not open an editor')
+                });
+                assert.deepEqual(prompts, [limit === 1], 'direct conversion asks once, at estimate or after rendering');
+                assert.ok(direct.size > limit);
+
+                onSave = task => saves.push(task.url);
+                await new DownloadQueue(chooseSize).start({
+                    gif: true, url: 'edited', name: 'edited.gif',
+                    gifOptions: { requireVideo: true, alwaysEdit: true, fps: 10, chooseSize,
+                        editRange: () => ({ start: 0, end: 4, settings: { fps: 30 } }) },
+                    onload() {}, onerror: error => assert.fail(error.message)
+                });
+                assert.equal(prompts.length, 1, 'neither the encoder nor the final download gate asks again');
+                assert.equal(saves.length, 1);
+                const saved = Buffer.from(await (await fetch(saves[0])).arrayBuffer());
+                assert.deepEqual(saved, Buffer.from(await direct.arrayBuffer()), 'editor-selected 30 fps output is saved intact');
+            }
+        } finally {
+            context.getImageData = getImageData;
+            fakeVideo.duration = 1;
+            MediaSize.threshold = threshold;
+        }
+    });
     await check('download retries encode once and report success only once', async () => {
         let conversions = 0, attempts = 0, success = 0, failed = 0, downloadUrl;
         GifConverter.convert = async (url, progress, options) => { conversions++; assert.equal(options.maxSeconds, 15); return originalGif; };
@@ -388,11 +595,11 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         await assert.rejects(fetch(downloadUrl)); // Released after allowing the browser to consume it.
     });
     await check('conversion failure never falls back to an MP4 download', async () => {
-        let downloads = 0, failures = 0;
-        GifConverter.convert = async () => { throw new Error('decode failure'); };
+        let downloads = 0, failures = 0, conversions = 0;
+        GifConverter.convert = async () => { conversions++; throw new Error('decode failure'); };
         onSave = () => downloads++;
-        await new DownloadQueue().start({ gif: true, url: 'source.mp4', name: 'output.gif', onload: () => assert.fail(), onerror: () => failures++ });
-        assert.equal(downloads, 0); assert.equal(failures, 1);
+        await new DownloadQueue().start({ gif: true, gifFallbacks: ['smaller.mp4'], url: 'source.mp4', name: 'output.gif', onload: () => assert.fail(), onerror: () => failures++ });
+        assert.equal(downloads, 0); assert.equal(failures, 1); assert.equal(conversions, 1);
     });
     await check('ordinary source fetch preserves URL; synchronous errors release the queue', async () => {
         let attempts = 0, failures = 0;
@@ -495,16 +702,44 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
             assert.equal(conversions, 2);
         } finally { GifConverter.convert = savedConvert; }
     });
-    await check('GIF source selection avoids decoding unnecessarily large renditions', async () => {
+    await check('video GIF source quality selects a suitable rendition without changing MP4 or animated GIF behavior', async () => {
         const variants = [
             {url:'https://video.twimg.com/1080x1920/large.mp4',bitrate:8000},
+            {url:'https://video.twimg.com/720x1280/quality.mp4',bitrate:4000},
             {url:'https://video.twimg.com/360x640/fit-low.mp4',bitrate:1000},
             {url:'https://video.twimg.com/360x640/fit-high.mp4',bitrate:2000},
             {url:'https://video.twimg.com/180x320/small.mp4',bitrate:500}
         ];
         assert.match(MediaSize.gifVariant(variants, 640).url, /fit-high/);
-        assert.match(MediaSize.gifVariant(variants, 960).url, /large/);
+        assert.match(MediaSize.gifVariant(variants, 960).url, /quality/);
         assert.equal(MediaSize.gifVariant([{url:'unknown.mp4',bitrate:3}],640).url,'unknown.mp4');
+        const video = media('video', 'v');
+        video.video_info.variants = variants.map(v => ({ ...v, content_type: 'video/mp4' }));
+        for (const [sourceQuality, expected] of [['economy', /fit-high/], ['quality', /quality/], ['highest', /large/]]) {
+            const { tasks } = await plan([video], { videoGif: true }, { sourceQuality, maxSide: 640 });
+            assert.match(tasks[0].url, expected);
+        }
+        const planned = await plan([video], { videoGif: true });
+        const attempts = [];
+        let saved = 0;
+        onSave = () => saved++;
+        GifConverter.convert = async url => {
+            attempts.push(url.split('/').pop());
+            if (attempts.length === 1) throw Utils.fail('SOURCE_TOO_LARGE');
+            return originalGif;
+        };
+        try {
+            await new DownloadQueue().start(planned.tasks[0]);
+            assert.deepEqual(attempts, ['quality.mp4', 'fit-high.mp4']);
+            assert.equal(saved, 1);
+        } finally { GifConverter.convert = savedConvert; }
+        const animated = { ...video, type: 'animated_gif' };
+        const { tasks } = await plan([video, animated], {}, { sourceQuality: 'highest', maxSeconds: 1, targetBytes: 5242880 });
+        assert.match(tasks[0].url, /large/);
+        assert.equal(tasks[0].gif, false);
+        assert.match(tasks[1].url, /fit-high/);
+        assert.equal(tasks[1].gifOptions.maxSeconds, undefined);
+        assert.ok(!tasks[1].gifOptions.targetBytes);
     });
     await check('MP4 choices deduplicate URLs, keep up to three sizes and use exact HEAD lengths', async () => {
         const variants = [1,2,3,4,5].map(n => ({ content_type: 'video/mp4', bitrate: n * 1000000, url: `v${n}.mp4` }));
@@ -584,6 +819,111 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         assert.equal((await trim).start, 1);
         assert.deepEqual(opened, ['size', 'trim']);
     });
+    await check('video controls survive X hydration and target the post, not the credited source', async () => {
+        const oldDocument = sandbox.document;
+        const app = new TwitterMediaDownloaderApp();
+        const clicks = [];
+        app.storage.init = async () => {};
+        app.ui.injectCSS = app.ui.renderHistoryUI = () => {};
+        app.storage.isDownloaded = () => false;
+        app.handleDownloadClick = (button, id, exists, index, name, user, options) => {
+            clicks.push([id, !!options?.videoGif]);
+        };
+
+        // X puts a linked credit inside the player before the post's own permalink.
+        const player = { closest: () => article, appendChild: () => assert.fail('download controls inside the player') };
+        const controls = [];
+        const bar = {
+            closest: () => article,
+            appendChild(button) { controls.push(button); },
+            querySelector(selector) {
+                const name = selector.split('.').pop();
+                return controls.find(button => button.classList.contains(name)) || null;
+            },
+        };
+        const link = (path, group) => ({
+            href: 'https://x.com' + path, pathname: path,
+            getAttribute: key => key === 'href' ? path : null,
+            closest: selector => selector.includes('group') && group ? group : selector.includes('article') ? article : null,
+        });
+        const links = [link('/_itzRami/status/2133141104014881206', player), link('/Grummz/status/2133227240330756358', null)];
+        let video, share, notify;
+        const article = {
+            tagName: 'ARTICLE', isConnected: true,
+            dataset: {},
+            querySelectorAll(selector) {
+                if (selector.includes('/status/')) return links;
+                if (selector.includes('x-engagement-button')) return share ? [share] : [];
+                if (selector.includes('role="group"')) return [player, bar];
+                return [];
+            },
+            querySelector(selector) {
+                if (selector.includes('video')) return video;
+                return this.querySelectorAll(selector)[0] || null;
+            },
+        };
+        sandbox.MutationObserver = class {
+            constructor(callback) { notify = callback; }
+            observe() {}
+        };
+        sandbox.document = { ...oldDocument, addEventListener() {}, querySelectorAll: selector => selector.includes('article') ? [article] : [] };
+        sandbox.document.createElement = () => {
+            const names = new Set();
+            return {
+                dataset: {}, setAttribute() {},
+                set className(value) { names.clear(); this.classList.add(...value.split(/\s+/)); },
+                classList: {
+                    add: (...items) => items.forEach(item => names.add(item)),
+                    remove: (...items) => items.forEach(item => names.delete(item)),
+                    contains: item => names.has(item),
+                },
+                insertAdjacentElement(where, button) {
+                    assert.equal(where, 'afterend');
+                    controls.splice(controls.indexOf(this) + 1, 0, button);
+                },
+                remove() { controls.splice(controls.indexOf(this), 1); },
+                click() { this.onclick({ preventDefault() {}, stopPropagation() {} }); },
+            };
+        };
+        try {
+            let scans = 0;
+            const scan = app.ui.addButtonsToArticle.bind(app.ui);
+            app.ui.addButtonsToArticle = item => { scans++; scan(item); };
+            await app.init();
+            assert.equal(scans, 1, 'the first post existed before observation began');
+            video = { nodeType: 1, matches: () => false, querySelectorAll: () => [] };
+            notify([{ target: player, addedNodes: [video] }]);
+            assert.equal(controls.length, 0);
+            share = { ...video, closest: () => bar };
+            notify([{ target: bar, addedNodes: [share] }, { target: player, addedNodes: [] }]);
+            assert.equal(scans, 3, 'one scan per article in each mutation batch');
+            assert.equal(controls.length, 2);
+            const [download, gif] = controls;
+            notify([{ target: player, addedNodes: [video] }]);
+            assert.equal(controls.length, 2);
+            assert.equal(controls[0], download);
+            assert.equal(controls[1], gif);
+            download.click();
+            gif.click();
+            assert.deepEqual(clicks, [['2133227240330756358', false], ['2133227240330756358', true]]);
+            gif.remove();
+            notify([{ target: bar, addedNodes: [], removedNodes: [gif] }]);
+            assert.equal(controls.length, 2);
+            controls[1].click();
+            assert.deepEqual(clicks.at(-1), ['2133227240330756358', true]);
+            // The timeline can recycle the same article and toolbar for another post.
+            links[1] = link('/other/status/987654321', null);
+            notify([{ target: links[1], type: 'attributes', attributeName: 'href', addedNodes: [] }]);
+            assert.equal(controls.length, 2);
+            controls[0].click();
+            controls[1].click();
+            assert.deepEqual(clicks.slice(-2), [['987654321', false], ['987654321', true]]);
+            article.isConnected = false;
+            const before = scans;
+            notify([{ target: player, addedNodes: [video] }]);
+            assert.equal(scans, before);
+        } finally { sandbox.document = oldDocument; delete sandbox.MutationObserver; }
+    });
     await check('upstream keyboard shortcut is disabled by default and persists explicit opt-in', async () => {
         const values = new Map();
         sandbox.GM_getValue = async (key, fallback) => values.has(key) ? values.get(key) : fallback;
@@ -604,7 +944,7 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         let clicks = 0;
         const button = { classList: { contains: () => false }, click: () => clicks++ };
         const container = { querySelector: () => button };
-        sandbox.document = { documentElement: { lang: 'en' }, addEventListener: (name, handler) => { handlers[name] = handler; }, body: { contains: () => true } };
+        sandbox.document = { documentElement: { lang: 'en' }, addEventListener: (name, handler) => { handlers[name] = handler; }, body: { contains: () => true }, querySelectorAll: () => [] };
         sandbox.window = { tmdHoveredContainer: container };
         sandbox.MutationObserver = class { observe() {} };
         try {

@@ -1,12 +1,17 @@
 {
   "name": "twitter-media-downloader",
-  "version": "0.3.14",
+  "version": "0.3.19",
   "private": true,
   "scripts": {
     "check": "node --check script.js",
-    "test": "node tests/download.test.cjs"
+    "test": "node tests/download.test.cjs",
+    "test:browser": "node tests/browser.test.cjs",
+    "verify": "npm run check && npm test && npm run test:browser"
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0"
   }
 }

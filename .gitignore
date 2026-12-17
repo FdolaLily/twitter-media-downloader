@@ -1,2 +1,5 @@
 # Local CodeGraph index and generated databases.
 .codegraph/
+
+# Browser regression tests (development only).
+node_modules/

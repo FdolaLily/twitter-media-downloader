@@ -1,38 +1,39 @@
 # Twitter/X Media Downloader
 
-Current version: **0.3.14**. A single-file Tampermonkey userscript for saving
+Current version: **0.3.19**. A single-file Tampermonkey userscript for saving
 Twitter/X images, videos and real GIFs, with filenames and download history.
 
 ## Install or update
 
 Replace the complete contents of the existing Tampermonkey script with
 `script.js`, save, and refresh existing Twitter/X tabs. Hover the GIF button
-to confirm the running version is v0.3.14. Keep only one copy enabled.
+to confirm the running version is v0.3.19. Keep only one copy enabled.
 
-The 0.3.14 source was imported from the latest local Claude iteration. Older
-exports are historical artifacts; the repository's `script.js` is the source
-for subsequent changes.
+The script places both controls in the post action bar and restores them
+when X rebuilds it. On videos with a source credit, the controls use the
+post’s own link. Earlier exports are available for reference. Use the
+repository’s `script.js` for updates.
 
 ## Downloads and file sizes
 
-- The normal download button saves photos and ordinary videos as MP4; animated
-  GIF posts are saved as real GIFs. The separate GIF button converts ordinary videos.
-- Native GIF sources are preserved byte for byte. MP4-backed animations are
-  decoded and encoded locally; a conversion failure never silently saves an MP4.
-- Ordinary video conversions retain up to 15 seconds. Longer videos open the
-  trim editor using the actual decoded duration, even when API metadata is wrong.
-- Animated-GIF sources retain their separate 120-second limit. Source and
-  output limits remain 100 MiB.
-- Above 10 MiB, MP4/GIF downloads offer up to three size choices, defaulting to
-  the largest profile. This is a picker threshold, not a guaranteed output cap.
-- MP4 uses available X renditions; HEAD sizes are preferred, with bitrate
-  estimates as a fallback. Unknown sizes show a dash. MP4 is not transcoded.
-- GIF profiles use maximum long edges and frame rates of 640 px / 15 fps,
-  480 px / 12 fps, and 320 px / 10 fps. Small inputs are never upscaled.
-  Estimates depend on scene content and may differ from the final file.
-- An independent check of the actual GIF output prevents an underestimated file
-  over 10 MiB from bypassing size selection. Choosing the existing output reuses it.
-- Cancelling trim or size selection prevents downloading and success history.
+- Download saves photos, ordinary video as MP4 and animated posts as real GIFs.
+  Use the separate GIF button to convert an ordinary video locally.
+- The default clip limit is **15 seconds**. Choose 1–120 whole seconds in
+  Settings → GIF options or change the limit in the trim editor. The editor
+  opens when the decoded video exceeds the limit. Enable the short-video
+  option in Settings to edit every clip.
+- Native GIFs retain their original bytes. MP4-backed animated posts keep
+  their separate 120-second duration limit and 640 px / 15 fps maximum profile.
+  A failed conversion never silently saves an MP4.
+- The source and GIF output each have a 100 MiB safety limit. The converter
+  fetches the video before trimming, so a short clip can still hit the input limit.
+- Confirming the trim editor exports the GIF with those settings, including
+  any file limit you selected, without asking you to choose a size again.
+- For direct conversions and downloads over 10 MiB, the size picker defaults
+  to the largest option. The final GIF size check catches low estimates.
+  Cancelling closes the task without a download or success record.
+- MP4 downloads use X renditions and retain their original encoding. The size
+  picker uses HEAD lengths when available and otherwise estimates from bitrate.
 
 Photo/MP4 sources use GM_xmlhttpRequest and local Blob links. GIF source fetching
 can fall back to the userscript request API when browser fetch fails with a
@@ -46,11 +47,17 @@ The editor includes a filmstrip, time ruler, draggable playhead, highlighted
 retained region, and hatched removed regions. Drag the endpoints to resize or
 the center to move the selected segment without changing its length.
 
-In 0.3.14, the playhead can preview the whole source so that In/Out can be marked
-at the desired frame. This follows the latest local implementation; preview is
-not restricted to the retained region. The retained segment still cannot exceed
-15 seconds. Moving an In/Out mark past the other mark moves the opposite boundary
-as needed to keep a valid selection.
+The red playhead stays between In and Out. Dragging or clicking outside
+the selected region stops at the nearer endpoint. Frame steps and keyboard
+seeks respect the same bounds. To reach another frame, adjust a yellow grip,
+edit the In/Out times or drag the selection to a different part of the video.
+The filmstrip still represents the full source.
+
+Lowering the duration limit shortens a selection that exceeds it. Raising the
+limit extends a selection that filled the old limit and leaves shorter clips
+unchanged.
+Moving one mark past the other adjusts the opposite endpoint to keep a valid
+selection. Confirming remembers the editor options. Cancel discards the draft.
 
 | Control | Action |
 | --- | --- |
@@ -68,25 +75,36 @@ download shortcut. GIF output contains no sound.
 
 ## GIF encoding and quality options
 
-Version 0.3.14 uses sampled shared palettes, with local palettes where needed.
-Unchanged pixels become transparent; changed frames are cropped to their changed
-rectangle. Fully repeated frames are merged while preserving display duration.
-As a result, the encoded frame count can be lower than the sampled frame count.
+Start with **Social**, then set the long edge and frame rate independently.
+Small sources keep their original dimensions. Identical frames merge and retain
+their display time. A high sampling rate cannot restore missing source frames.
 
-Up to four bundled Workers handle palette operations and LZW compression, while
-frame differences are calculated in order. Sequential video-frame capture is
-used when supported; hidden pages, missed frames or unsupported APIs fall back
-to seeking. Worker failures fall back to the same local encoding core.
+| Preset | Maximum long edge | Sampling rate |
+| --- | ---: | ---: |
+| Social | 720 px | 20 fps |
+| High definition | 960 px | 20 fps |
+| Compact HD | 800 px | 10 fps |
+| Balanced | 640 px | 15 fps |
+| Compact | 640 px | 10 fps |
 
-Two options are available in Settings and the trim editor, both off by default:
+- **Source quality** applies before opening the editor. High quality prefers
+  the next larger X rendition and can fall back to a lower bitrate if it
+  exceeds the input limit. Save data starts at the requested resolution.
+  Highest bitrate requests the top bitrate. All modes use the existing X API.
+- **File limit** is optional. Select 5, 10 or 20 MiB to check the actual encoded
+  bytes. When needed, the converter retries at smaller dimensions before
+  lowering the frame rate. If the minimum profile still exceeds the target,
+  shorten the selection or raise the limit. Automatic retries take extra time.
+- **Smart compression** keeps edges and moving blocks intact during frame
+  differencing. Flat areas may reuse similar displayed colors. Exact, light
+  and strong tolerance modes are available. Unchanged pixels become transparent
+  and only changed rectangles are written.
+- **Automatic dithering** samples smooth gradients and palette demand once per
+  profile. Force ordered dithering on for banding, or off for cleaner flat areas.
+  Previous explicit dither and tolerance settings are carried over.
+- Up to four bundled Workers handle palettes and LZW compression. Capture falls
+  back to seeking for missed timestamps. Worker failures use the same local core.
 
-- **Dither:** position-stable ordered dithering for smoother gradients, potentially
-  increasing file size.
-- **Tolerant diff:** treat sufficiently similar colors as unchanged, reducing
-  noisy frame differences with a small visual tradeoff. Comparisons use the
-  actually displayed color to avoid accumulating drift across frames.
-
-Confirming the editor remembers its options for subsequent conversions.
 The English, Japanese, Simplified Chinese and Traditional Chinese interfaces
 include GIF actions, errors, size selection and editor controls.
 
@@ -95,40 +113,62 @@ CDN, conversion service or external executable is required.
 
 ## Development and validation
 
-Node.js 20 or newer is needed for checks; there are no npm dependencies.
+The userscript is self-contained. For development use Node.js 20 or newer.
+The browser suite uses Playwright Core and a local Edge, Chrome or Chromium.
+Install the locked development dependency once in a clean checkout.
 
 ```sh
-npm run check
-npm test
+npm ci
+npm run verify
 git diff --check
 ```
 
-Tests cover media routing, native GIF preservation, actual GIF blocks and timing,
-trim offsets and limits, merged duplicate frames, difference rectangles and
-tolerance drift, frame planning, Worker output equivalence/fallback, size choices,
-the final actual-size guard, retries, resource cleanup and shortcut isolation.
+- `npm run verify` runs the syntax, Node and browser checks in order.
+- `npm test` runs the Node suite alone, including media routing, native GIF
+  preservation, sample timing, compression, output limits, retries and cleanup.
+- `npm run test:browser` launches an isolated browser with the network disabled.
+  Set `TMD_BROWSER` to `msedge`, `chrome` or `chromium` to choose a browser.
+  If no supported browser is installed, run `npx playwright-core install chromium`.
 
-Browser validation uses a real 20.22-second video to check the editor, seeking,
-In/Out controls, cancellation and encoded output with the new GIF options.
-With dithering and tolerant differencing enabled, a 12–14.5-second selection
-produced a fully decoded 640 × 360 GIF: 19 merged frames totaling 2.50 seconds.
-The MP4 size picker also retained its default largest option and cancel behavior.
-Local fixtures mock the X API and userscript storage/download boundary; they do
-not establish signed-in Twitter/X compatibility. Installation checks should
-also cover feed posts, newly loaded posts, tweet details and media pages.
+The browser checks use a local X page fixture and simulated userscript storage.
+They exercise real pointer and keyboard input, both trim handles, playback and
+looping, settings, cancellation, narrow screens, size pickers and GIF downloads.
+The test video is generated in memory by `tests/fixtures/motion.js`. It has
+numbered frames at 10 fps. An export from 1.05 to 19.05 seconds must decode
+to frames 10 through 189 in order, with an 18-second duration. No account,
+external media, system-wide extension or previously exported files are needed.
+Keep live X compatibility checks separate from these deterministic tests.
 
 See `AGENTS.md` for project workflow and `PRODUCT.md` for interaction principles.
 The local `.codegraph/` index is excluded from Git.
 
 ## 中文说明
 
-当前版本 **0.3.14** 以本地 Claude 最新迭代文件为准。完整替换油猴脚本并保存，
-刷新 X 后核对 GIF 按钮提示中的版本，避免重复启用旧脚本。
+当前版本 **0.3.19**。用 `script.js` 完整替换旧版油猴脚本并保存，刷新 X 后悬停在
+GIF 按钮上核对版本，确保只启用一份脚本。
 
-普通下载和转 GIF 保持独立，超过 15 秒的视频可在剪辑器中选择片段。新版提供
-缩略胶片带、时间标尺、播放头拖动、入点/出点、逐帧预览和循环播放。
-播放头可查看整个源视频，实际转换范围仍受 15 秒限制。
+文件大小选择框和 GIF 裁剪窗口会在浏览器可见区域内居中显示。
+下载和转 GIF 按钮会出现在帖子互动栏中。X 重绘互动栏后，脚本会补回缺失的按钮。
+视频带有来源署名时，两个入口均使用当前帖子的链接。
 
-编码加入共享调色板、透明差分、变化区域裁剪、重复帧合并和多 Worker 处理。
-可选“抖动”和“容差差分”，默认关闭；编辑器确认后记住选项。
-超过 10 MiB 的 MP4/GIF 提供档位选择，并保留 GIF 实际成品大小的最终检查。
+普通下载保留视频的 MP4 格式。点击“转 GIF”可将普通视频转换成动图。
+在“下载设置 → GIF 选项”或剪辑器右上角设置时长上限，默认 15 秒，可选 1–120 秒。
+红色播放线只能在入点和出点之间移动。拖动黄色把手、修改入点和出点时间或移动整个选区，可改变预览范围。
+超过上限的素材自动进入剪辑器。勾选“短视频也打开剪辑窗口”可精确选择短片的入点和出点。
+确认转换会记住剪辑选项并直接导出，即使超过 10 MiB 也不会再弹出三档选择窗口。
+取消会丢弃本次修改。
+
+默认“社交分享”使用最长边 720 像素、20 fps、画质优先、智能压缩和自动抖动。
+可分别设置最长边和帧率，最高 960 像素、30 fps。小素材不会放大。
+视频源在打开剪辑器之前选择，画质优先会尝试更高一档的 X 视频源。
+高帧率会增加体积和耗时。重复画面会合并，实际帧数取决于素材。
+
+默认不指定文件上限。选择 5、10 或 20 MiB 后，脚本会核对真实成品大小，
+超限时先降低分辨率，再降低帧率。仍无法满足时会提示缩短片段或提高目标。
+未经过剪辑确认的下载和直转仍保留 10 MiB 选档提示。完整视频源和 GIF 成品各有 100 MiB 保护上限。
+原生 GIF 保留原始字节，原动图独立适用原有时长规则。
+
+开发验收需要 Node.js 20 以上版本和 Edge、Chrome 或 Chromium。首次在干净的仓库中运行
+`npm ci` 安装测试依赖，之后执行 `npm run verify` 即可完成语法、单元和离线浏览器检查。
+浏览器测试使用自制编号样片，自动核对播放线位置、边界、快捷键、循环播放和导出的每一帧。
+`npm run test:browser` 可单独复验浏览器交互，不会访问你的 X 账号。
