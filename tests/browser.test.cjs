@@ -53,6 +53,7 @@ async function setup(page) {
         window.setPickerThreshold = bytes => { MediaSize.threshold = bytes; };
         TwitterAPI.fetchTweetJson = async id => {
             requests.push(id);
+            if (window.tweets) return window.tweets[id];
             const media = { type: 'video', media_url_https: 'https://pbs.twimg.com/media/sample.jpg',
                 video_info: { variants: [{ url: sample, content_type: 'video/mp4', bitrate: 1000000 }] } };
             return { legacy: { created_at: '2026-01-01T00:00:00Z', extended_entities: { media: window.galleryMedia || [media] } },
@@ -217,12 +218,16 @@ test('Offline browser acceptance', { timeout: 120000 }, async t => {
                     <section id="more">
                       <article><a href="/sample/status/456/photo/1">Photo</a>
                         <div role="group"><button data-testid="reply">Reply</button></div></article>
+                      <article><div data-testid="quoteTweet"><a href="/quoted/status/222">Quote</a>
+                          <div data-testid="tweetPhoto"></div></div>
+                        <a href="/sample/status/567">Post</a>
+                        <div role="group"><button data-testid="reply">Reply</button></div></article>
                       <ul><li role="listitem"><a href="/sample/status/789/video/1">Video</a></li></ul>
                     </section>`);
             }, { once: true });
         });
         await page.mouse.wheel(0, 500);
-        await page.locator('#more .tmd-gif').nth(1).waitFor({ state: 'attached' });
+        await page.locator('#more .tmd-gif').nth(2).waitFor({ state: 'attached' });
         const calls = await page.evaluate(() => {
             const clicks = [];
             const original = app.handleDownloadClick;
@@ -237,7 +242,41 @@ test('Offline browser acceptance', { timeout: 120000 }, async t => {
             }
             return clicks;
         });
-        assert.deepEqual(calls, [['456', false], ['456', true], ['789', false], ['789', true]]);
+        assert.deepEqual(calls, [['456', false], ['456', true], ['567', false], ['567', true], ['789', false], ['789', true]]);
+    });
+
+    await t.test('quote actions download the embedded video and convert the playing one', async t => {
+        const quote = await browser.newPage({ offline: true });
+        t.after(() => quote.close());
+        await setup(quote);
+        await quote.evaluate(() => {
+            const outer = '2134877488446890280', inner = '2134283701404192900';
+            const video = id => ({ type: 'video', media_url_https: `https://pbs.twimg.com/media/${id}.jpg`,
+                video_info: { variants: [{ url: `https://video.twimg.com/${id}.mp4`, content_type: 'video/mp4' }] } });
+            const media = [video('current')];
+            window.addOtherVideo = () => media.unshift(video('other'));
+            const quoted = { rest_id: inner, legacy: { created_at: '2026-01-01T00:00:00Z', extended_entities: { media } },
+                core: { user_results: { result: { legacy: { screen_name: 'interjc', name: 'Inter' } } } } };
+            window.tweets = { [outer]: { legacy: { quoted_status_id_str: inner }, quoted_status_result: { result: quoted } } };
+            history.replaceState(null, '', `/theo/status/${outer}`);
+            document.querySelector('article').innerHTML = `
+                <div role="link"><div role="group"><video muted loop src="${sample}" poster="${media[0].media_url_https}"></video>
+                    <a href="/credit/status/99">credit</a></div></div>
+                <a href="/theo/status/${outer}">12:00</a>
+                <div role="group"><button data-testid="reply">Reply</button></div>`;
+            window.tasks = [];
+            app.queue.add = task => { tasks.push([task.url, task.gif]); task.oncancel(); };
+        });
+        await quote.locator('.tmd-action').click();
+        await quote.evaluate(async () => {
+            addOtherVideo();
+            await document.querySelector('video').play();
+        });
+        await quote.locator('.tmd-gif').click();
+        await quote.waitForFunction(() => !document.querySelector('.tmd-down.loading'));
+        assert.deepEqual(await quote.evaluate(() => requests), ['2134877488446890280', '2134877488446890280']);
+        assert.deepEqual(await quote.evaluate(() => tasks),
+            [['https://video.twimg.com/current.mp4', false], ['https://video.twimg.com/current.mp4', true]]);
     });
 
     await t.test('GIF actions target one current item unless download all is enabled', async t => {

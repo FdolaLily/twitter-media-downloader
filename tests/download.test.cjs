@@ -18,17 +18,29 @@ const media = (type, id) => ({ type, media_url_https: `https://pbs.twimg.com/med
     { content_type: 'video/mp4', bitrate: 100, url: `https://video.twimg.com/${id}-low.mp4` },
     { content_type: 'video/mp4', bitrate: 500, url: `https://video.twimg.com/${id}-high.mp4` },
 ] } });
-async function plan(medias, options = {}, gifSettings) {
-    const tasks = [], statuses = [], history = [], notices = [];
-    TwitterAPI.fetchTweetJson = async () => ({ legacy: { created_at: '2026-09-17T00:00:00Z', extended_entities: { media: medias } }, core: { user_results: { result: { legacy: { name: 'Tester', screen_name: 'tester' } } } } });
+const tweet = (medias, id = '123', author = 'Tester') => ({
+    rest_id: id,
+    legacy: { created_at: '2026-09-17T00:00:00Z', extended_entities: medias && { media: medias } },
+    core: { user_results: { result: { legacy: { name: author, screen_name: author.toLowerCase() } } } }
+});
+function plan(medias, options = {}, gifSettings) {
+    return planTweet(tweet(medias), { options, gifSettings });
+}
+async function planTweet(post, { options, gifSettings, quoted, pattern = '{file-type}-{index}.{file-ext}' } = {}) {
+    const tasks = [], statuses = [], history = [], notices = [], requests = [];
+    TwitterAPI.fetchTweetJson = async id => {
+        requests.push(id);
+        if (requests.length === 1) return post;
+        return id === quoted?.rest_id ? quoted : null;
+    };
     const app = new TwitterMediaDownloaderApp();
-    app.storage.filenamePattern = '{file-type}-{index}.{file-ext}';
+    app.storage.filenamePattern = pattern;
     app.storage.addHistory = async item => history.push(item);
     if (gifSettings) app.storage.gifSettings = GifPreferences.normalize(gifSettings);
     app.ui = { setButtonStatus: (btn, status) => statuses.push(status), showNotice: text => notices.push(text), updateHistoryCount() {}, errorText: UIManager.prototype.errorText, t: UIManager.prototype.t, getLang: () => Config.language.en, lang: Config.language.en };
     app.queue = { add: task => tasks.push(task) };
-    await app.handleDownloadClick({ classList: { contains: () => false }, dataset: {} }, '123', false, null, 'unknown', 'unknown', options);
-    return { tasks, statuses, history, notices, app };
+    await app.handleDownloadClick({ classList: { contains: () => false }, dataset: {} }, post.rest_id, false, null, 'unknown', 'unknown', options);
+    return { tasks, statuses, history, notices, requests, app };
 }
 
 // Walk GIF blocks independently of the encoder to verify frames and timing.
@@ -178,6 +190,61 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         }
         assert.equal(GifTrimRange.adjust(range, 'start', 20, 45, 15).start, 11.99);
         assert.equal(GifTrimRange.adjust(range, 'end', 5, 45, 15).end, 10.01);
+    });
+    await check('direct download and GIF conversion use the quoted video when the clicked post has no media', async () => {
+        const post = tweet(null, '2134877488446890280', 'Theo');
+        const video = media('video', 'quoted');
+        const quoted = tweet([video], '2134283701404192900');
+        quoted.core.user_results.result = { core: { name: 'interjc', screen_name: 'interjc' } };
+        post.legacy.quoted_status_id_str = quoted.rest_id;
+        post.quoted_status_result = { result: { __typename: 'TweetWithVisibilityResults', tweet: quoted } };
+        const p = await planTweet(post, { pattern: '{user-id}-{status-id}.{file-ext}' });
+        assert.deepEqual(p.tasks.map(task => task.url), ['https://video.twimg.com/quoted-high.mp4']);
+        assert.deepEqual(p.requests, [post.rest_id]);
+        assert.equal(p.tasks[0].name, 'interjc-2134283701404192900.mp4');
+        assert.equal(p.tasks[0].gif, false);
+        await p.tasks[0].onload(1024);
+        assert.equal(p.history[0].id, post.rest_id);
+        assert.equal(p.history[0].thumb, video.media_url_https + ':small');
+        post.quoted_status_result = { result: quoted };
+        const gif = await planTweet(post, { options: { videoGif: true } });
+        assert.equal(gif.tasks[0].name, 'gif-1.gif');
+        assert.equal(gif.tasks[0].gif, true);
+        const preview = { type: 'video', media_url_https: video.media_url_https };
+        post.quoted_status_result = { result: tweet([preview], quoted.rest_id) };
+        const full = await planTweet(post, { quoted });
+        assert.deepEqual(full.requests, [post.rest_id, quoted.rest_id]);
+        assert.equal(full.tasks[0].url, p.tasks[0].url);
+    });
+    await check('direct download prioritizes attached media and fetches a missing quote by ID only when needed', async () => {
+        const post = tweet([media('photo', 'own')]);
+        const quoted = tweet([media('photo', 'quoted')], '456');
+        post.legacy.quoted_status_id_str = quoted.rest_id;
+        post.quoted_status_result = { result: quoted };
+        const own = await planTweet(post);
+        assert.deepEqual(own.tasks.map(task => task.url), ['https://pbs.twimg.com/media/own.jpg:orig']);
+        assert.deepEqual(own.requests, [post.rest_id]);
+        delete post.legacy.extended_entities;
+        delete post.quoted_status_result;
+        const fallback = await planTweet(post, { quoted });
+        assert.deepEqual(fallback.requests, [post.rest_id, quoted.rest_id]);
+        assert.deepEqual(fallback.tasks.map(task => task.url), ['https://pbs.twimg.com/media/quoted.jpg:orig']);
+        delete quoted.legacy.extended_entities;
+        quoted.legacy.quoted_status_id_str = '789';
+        const nested = await planTweet(post, { quoted });
+        assert.deepEqual(nested.requests, [post.rest_id, quoted.rest_id]);
+        assert.equal(nested.tasks.length, 0);
+    });
+    await check('an unavailable quote never downloads a reply parent or records success', async () => {
+        const post = tweet(null);
+        post.legacy.quoted_status_id_str = '456';
+        post.legacy.in_reply_to_status_id_str = '789';
+        post.quoted_status_result = { result: { __typename: 'TweetUnavailable' } };
+        const p = await planTweet(post, { quoted: tweet([media('photo', 'other')], '789') });
+        assert.equal(p.tasks.length, 0);
+        assert.equal(p.history.length, 0);
+        assert.equal(p.statuses.at(-1), 'failed');
+        assert.deepEqual(p.requests, [post.rest_id]);
     });
     await check('explicit short-video action converts videos only, preserves original indexes and GIF history', async () => {
         const video = media('video', 'v'); video.video_info.duration_millis = 15000;

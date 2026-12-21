@@ -1,13 +1,13 @@
 # Twitter/X Media Downloader
 
-Current version: **0.3.21**. A single-file Tampermonkey userscript for saving
+Current version: **0.3.22**. A single-file Tampermonkey userscript for saving
 Twitter/X images, videos and real GIFs, with filenames and download history.
 
 ## Install or update
 
 Copy the full contents of [script.js](https://raw.githubusercontent.com/FdolaLily/twitter-media-downloader/main/script.js)
 into a new or existing Tampermonkey script, save it and refresh Twitter/X.
-Hover over the GIF button to check that v0.3.21 is running.
+Hover over the GIF button to check that v0.3.22 is running.
 
 Version 0.3.21 introduces a new namespace. If you used an earlier version,
 replace the code manually once and clear any custom update URL so Tampermonkey
@@ -16,6 +16,10 @@ uses this repository's `main` branch. Keep only one copy enabled.
 The script places both controls in the post action bar and restores them
 when X rebuilds it. On videos with a source credit, the controls use the
 post’s own link.
+
+If a post has no media of its own, Download and GIF use the media in the
+post it quotes. Filenames use the quoted post’s details. The history entry
+links back to the post you clicked.
 
 ## Downloads and file sizes
 
@@ -159,7 +163,7 @@ The local `.codegraph/` index is excluded from Git.
 
 ## 中文说明
 
-当前版本 **0.3.21**。将 [script.js](https://raw.githubusercontent.com/FdolaLily/twitter-media-downloader/main/script.js)
+当前版本 **0.3.22**。将 [script.js](https://raw.githubusercontent.com/FdolaLily/twitter-media-downloader/main/script.js)
 的全部内容粘贴到新建的油猴脚本中，或完整替换现有脚本并保存。刷新 X 后，悬停在 GIF 按钮上核对版本。
 
 从 0.3.21 起，脚本使用独立的命名空间。旧版用户请手动替换一次代码。
@@ -169,6 +173,9 @@ The local `.codegraph/` index is excluded from Git.
 文件大小选择框和 GIF 裁剪窗口会在浏览器可见区域内居中显示。
 下载和转 GIF 按钮会出现在帖子互动栏中。X 重绘互动栏后，脚本会补回缺失的按钮。
 视频带有来源署名时，两个入口均使用当前帖子的链接。
+
+如果当前帖子没有自带媒体，点击下载或转 GIF 即可处理它直接引用的原帖媒体，无需先打开原帖。
+文件名使用原帖信息，下载历史仍链接到你点击的帖子。
 
 普通下载保留视频的 MP4 格式。点击“转 GIF”可将普通视频转换成动图。
 默认只保存当前打开或播放的动图，转 GIF 时也只处理当前视频。若有多个候选项且无法区分，

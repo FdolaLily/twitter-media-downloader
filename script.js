@@ -10,7 +10,7 @@
 // @author      FdolaLily
 // @namespace   https://github.com/FdolaLily/twitter-media-downloader
 // @homepageURL https://github.com/FdolaLily/twitter-media-downloader
-// @version     0.3.21
+// @version     0.3.22
 // @match       https://twitter.com/*
 // @match       https://x.com/*
 // @icon        https://www.google.com/s2/favicons?sz=64&domain=x.com
@@ -27,7 +27,7 @@
 // ==/UserScript==
 
 class Config {
-    static version = '0.3.21';
+    static version = '0.3.22';
     static AUTH_TOKEN = 'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
     static defaultFilename = '{user-name}(@{user-id})_{index}';
     static language = {
@@ -630,8 +630,28 @@ class TwitterAPI {
         let res = await fetch(url, { headers });
         if (!res.ok) throw new Error("API Fetch Failed");
 
-        let tweet_detail = await res.json();
-        return tweet_detail.data?.tweetResult?.result?.tweet || tweet_detail.data?.tweetResult?.result;
+        const result = (await res.json()).data?.tweetResult?.result;
+        return result?.tweet || result;
+    }
+
+    static async fetchMediaTweet(statusId) {
+        const tweet = await this.fetchTweetJson(statusId);
+        if (!tweet?.legacy || tweet.legacy.extended_entities?.media?.length) return { tweet };
+
+        // Only follow the direct quote. A video credit or reply parent isn't a quote.
+        const result = tweet.quoted_status_result?.result;
+        const quoted = result?.tweet || result;
+        const quotedId = quoted?.rest_id || tweet.legacy.quoted_status_id_str;
+        const media = quoted?.legacy?.extended_entities?.media;
+        // A quoted video can have a poster but no downloadable variant in the preview.
+        if (media?.length && media.every(item => item.type === 'photo' ? item.media_url_https :
+            item.video_info?.variants?.some(v => v.url && (v.content_type === 'video/mp4' || v.content_type === 'image/gif')))) {
+            return { tweet: quoted, quotedId };
+        }
+        if (!/^\d+$/.test(quotedId) || quotedId === statusId || result?.__typename === 'TweetUnavailable') {
+            return { tweet };
+        }
+        return { tweet: await this.fetchTweetJson(quotedId), quotedId };
     }
 }
 
@@ -3776,7 +3796,7 @@ class UIManager {
         // Video attribution can precede the detail post's own timestamp.
         let mediaId;
         for (const link of article.querySelectorAll('a[href*="/status/"]')) {
-            const owner = link.closest('article, [role="group"], [data-testid="videoPlayer"], [data-testid="tweetText"], div[role="link"]');
+            const owner = link.closest('article, [role="group"], [data-testid="videoPlayer"], [data-testid="tweetText"], div[role="link"], [data-testid="quoteTweet"]');
             if (owner !== article) continue;
             const match = link.pathname.match(/\/status\/(\d+)(\/(?:photo|video)\/\d+)?\/?$/);
             if (!match) continue;
@@ -3814,7 +3834,12 @@ class UIManager {
         let retweeter_name = '';
         let retweeter_id = '';
 
-        const media = article.querySelector(['video', '[data-testid="videoPlayer"]', 'a[href*="/photo/1"]', 'div[role="progressbar"]', 'button[data-testid="playButton"]', 'a[href="/settings/content_you_see"]', 'div.media-image-container', 'div.media-preview-container', 'div[aria-labelledby]>div:first-child>div[role="button"][tabindex="0"]'].join(','));
+        const media = article.querySelector([
+            'video', '[data-testid="videoPlayer"]', 'a[href*="/photo/1"]',
+            ':is(div[role="link"], [data-testid="quoteTweet"]) [data-testid="tweetPhoto"]',
+            'div[role="progressbar"]', 'button[data-testid="playButton"]', 'a[href="/settings/content_you_see"]',
+            'div.media-image-container', 'div.media-preview-container', 'div[aria-labelledby]>div:first-child>div[role="button"][tabindex="0"]'
+        ].join(','));
         if (!media) return;
         const is_exist = this.app.storage.isDownloaded(status_id);
         const bookmark = () => {
@@ -3997,23 +4022,33 @@ class TwitterMediaDownloaderApp {
         };
         const root = btn.closest?.('article, li[role="listitem"]');
         const index = linkIndex(location.pathname);
-        if (index) return { index };
-        if (!root) return null;
+        if (index) return { post: { index } };
+        if (!root) return {};
 
         const tile = root.tagName === 'LI';
         const owner = tile ? 'li[role="listitem"]' : 'article, div[role="link"], [data-testid="quoteTweet"]';
-        const players = [...root.querySelectorAll('video')].filter(video => video.closest(owner) === root);
+        const players = [], quotedPlayers = [];
+        for (const video of root.querySelectorAll('video')) {
+            const container = video.closest(owner);
+            if (container === root) players.push(video);
+            else if (!tile && container?.closest('article') === root) quotedPlayers.push(video);
+        }
+        let post = this.playingMedia(players, linkIndex);
+        if (!post && tile) {
+            const links = [...root.querySelectorAll('a[href*="/status/"]')].map(a => linkIndex(a.pathname)).filter(Boolean);
+            if (new Set(links).size === 1) post = { index: links[0] };
+        }
+        return { post, quote: this.playingMedia(quotedPlayers, linkIndex) };
+    }
+
+    static playingMedia(players, linkIndex) {
         const playing = players.filter(video => {
             if (video.paused || video.ended || video.closest('[hidden], [aria-hidden="true"]')) return false;
             const rect = video.getBoundingClientRect();
             return rect.width && rect.height && rect.bottom > 0 && rect.right > 0 &&
                 rect.top < innerHeight && rect.left < innerWidth && getComputedStyle(video).visibility === 'visible';
         });
-        if (!playing.length) {
-            if (!tile) return null;
-            const links = [...root.querySelectorAll('a[href*="/status/"]')].map(a => linkIndex(a.pathname)).filter(Boolean);
-            return new Set(links).size === 1 ? { index: links[0] } : null;
-        }
+        if (!playing.length) return null;
         if (playing.length !== 1) return { ambiguous: true };
         const player = playing[0];
         return {
@@ -4041,14 +4076,14 @@ class TwitterMediaDownloaderApp {
     async handleDownloadClick(btn, status_id, is_exist, index, retweeter_name = 'unknown', retweeter_id = 'unknown', options = {}) {
         if (btn.classList.contains('loading')) return;
         const single = !index && !this.storage.gifSettings.downloadAll;
-        const target = single && TwitterMediaDownloaderApp.mediaAtClick(btn, status_id);
+        const targets = single && TwitterMediaDownloaderApp.mediaAtClick(btn, status_id);
         this.ui.setButtonStatus(btn, 'loading');
 
         let out = this.storage.filenamePattern.split('\n').join('');
 
-        let tweet;
+        let tweet, quotedId;
         try {
-            tweet = await TwitterAPI.fetchTweetJson(status_id);
+            ({ tweet, quotedId } = await TwitterAPI.fetchMediaTweet(status_id));
         } catch (e) {
             this.ui.setButtonStatus(btn, 'failed', 'API_ERROR');
             return;
@@ -4059,13 +4094,17 @@ class TwitterMediaDownloaderApp {
             return;
         }
 
-        let user = tweet.core?.user_results?.result?.legacy || { screen_name: 'unknown', name: 'unknown' };
+        const account = tweet.core?.user_results?.result;
+        const user = {
+            screen_name: account?.core?.screen_name || account?.legacy?.screen_name || 'unknown',
+            name: account?.core?.name || account?.legacy?.name || 'unknown'
+        };
         let invalid = Utils.getInvalidChars();
         let datetime = out.match(/{date-time(-local)?:[^{}]+}/) ? out.match(/{date-time(?:-local)?:([^{}]+)}/)[1].replace(/[\\/|<>*?:"]/g, v => invalid[v] || '') : 'YYYYMMDD-hhmmss';
         let textLength = out.match(/{full-text:(\d+)}/) ? parseInt(out.match(/{full-text:(\d+)}/)[1], 10) : 999;
 
         let info = {
-            'status-id': status_id,
+            'status-id': quotedId || status_id,
             'user-id': user.screen_name,
             'fav-count': tweet.legacy.favorite_count || 0,
             'user-name': user.name.replace(/[\n\t\\/|<>*?:"]|[\u200b-\u200d\u2060\ufeff]|🔞/g, v => invalid[v] !== undefined ? invalid[v] : ''),
@@ -4083,6 +4122,7 @@ class TwitterMediaDownloaderApp {
         // Leave ordinary photo/MP4 galleries and explicit per-image buttons alone.
         const candidates = medias.filter(m => m.type === (options.videoGif ? 'video' : 'animated_gif'));
         if (single && medias.length > 1 && candidates.length) {
+            const target = quotedId ? targets.quote : targets.post;
             if (target) index = TwitterMediaDownloaderApp.mediaIndex(target, medias);
             else if (candidates.length === 1) index = medias.indexOf(candidates[0]) + 1;
             if (!index) {
