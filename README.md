@@ -1,18 +1,21 @@
 # Twitter/X Media Downloader
 
-Current version: **0.3.20**. A single-file Tampermonkey userscript for saving
+Current version: **0.3.21**. A single-file Tampermonkey userscript for saving
 Twitter/X images, videos and real GIFs, with filenames and download history.
 
 ## Install or update
 
-Replace the complete contents of the existing Tampermonkey script with
-`script.js`, save, and refresh existing Twitter/X tabs. Hover the GIF button
-to confirm the running version is v0.3.20. Keep only one copy enabled.
+Copy the full contents of [script.js](https://raw.githubusercontent.com/FdolaLily/twitter-media-downloader/main/script.js)
+into a new or existing Tampermonkey script, save it and refresh Twitter/X.
+Hover over the GIF button to check that v0.3.21 is running.
+
+Version 0.3.21 introduces a new namespace. If you used an earlier version,
+replace the code manually once and clear any custom update URL so Tampermonkey
+uses this repository's `main` branch. Keep only one copy enabled.
 
 The script places both controls in the post action bar and restores them
 when X rebuilds it. On videos with a source credit, the controls use the
-post’s own link. Earlier exports are available for reference. Use the
-repository’s `script.js` for updates.
+post’s own link.
 
 ## Downloads and file sizes
 
@@ -156,8 +159,12 @@ The local `.codegraph/` index is excluded from Git.
 
 ## 中文说明
 
-当前版本 **0.3.20**。用 `script.js` 完整替换旧版油猴脚本并保存，刷新 X 后悬停在
-GIF 按钮上核对版本，确保只启用一份脚本。
+当前版本 **0.3.21**。将 [script.js](https://raw.githubusercontent.com/FdolaLily/twitter-media-downloader/main/script.js)
+的全部内容粘贴到新建的油猴脚本中，或完整替换现有脚本并保存。刷新 X 后，悬停在 GIF 按钮上核对版本。
+
+从 0.3.21 起，脚本使用独立的命名空间。旧版用户请手动替换一次代码。
+如果设置过自定义更新地址，请清除该设置，让油猴从本仓库的 `main` 分支检查和下载更新。
+确保只启用一份脚本。
 
 文件大小选择框和 GIF 裁剪窗口会在浏览器可见区域内居中显示。
 下载和转 GIF 按钮会出现在帖子互动栏中。X 重绘互动栏后，脚本会补回缺失的按钮。
@@ -192,3 +199,14 @@ GIF 按钮上核对版本，确保只启用一份脚本。
 `npm ci` 安装测试依赖，之后执行 `npm run verify` 即可完成语法、单元和离线浏览器检查。
 浏览器测试使用自制编号样片，自动核对播放线位置、边界、快捷键、循环播放和导出的每一帧。
 `npm run test:browser` 可单独复验浏览器交互，不会访问你的 X 账号。
+
+## 项目来源 / Project origins
+
+本项目最初基于 [ShanksSU/twitter-media-downloader](https://github.com/ShanksSU/twitter-media-downloader) 开发，感谢原作者的工作。
+此后，FdolaLily 增加了本地视频剪辑、GIF 编码和按目标大小压缩等功能，并大幅改写了相关代码。
+当前版本由 FdolaLily 独立维护和发布。
+
+This project started from ShanksSU’s Twitter/X Media Downloader. FdolaLily
+has since reworked much of the code to support local video trimming, GIF
+encoding and compression to a target file size. FdolaLily now maintains and
+releases this version independently.

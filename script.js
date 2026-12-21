@@ -7,9 +7,10 @@
 // @description:ja     Twitter/X の画像・動画・GIF を保存。動画をトリミングし、長さ・解像度・フレームレート・ファイルサイズを調整してローカルで GIF を作成できます。
 // @description:zh-CN  下载 Twitter/X 图片、视频和 GIF。支持在本地剪辑视频并制作 GIF，可调整时长、分辨率、帧率和文件大小。
 // @description:zh-TW  下載 Twitter/X 圖片、影片和 GIF。支援在本機剪輯影片並製作 GIF，可調整長度、解析度、影格率和檔案大小。
-// @author      ShanksSU
-// @namespace    https://github.com/ShanksSU/twitter-media-downloader
-// @version     0.3.20
+// @author      FdolaLily
+// @namespace   https://github.com/FdolaLily/twitter-media-downloader
+// @homepageURL https://github.com/FdolaLily/twitter-media-downloader
+// @version     0.3.21
 // @match       https://twitter.com/*
 // @match       https://x.com/*
 // @icon        https://www.google.com/s2/favicons?sz=64&domain=x.com
@@ -21,12 +22,12 @@
 // @connect     pbs.twimg.com
 // @connect     video.twimg.com
 // @license     MIT
-// @downloadURL https://update.greasyfork.org/scripts/571423/TwitterX%20Media%20Downloader.user.js
-// @updateURL https://update.greasyfork.org/scripts/571423/TwitterX%20Media%20Downloader.meta.js
+// @downloadURL https://raw.githubusercontent.com/FdolaLily/twitter-media-downloader/main/script.js
+// @updateURL   https://raw.githubusercontent.com/FdolaLily/twitter-media-downloader/main/script.js
 // ==/UserScript==
 
 class Config {
-    static version = '0.3.20';
+    static version = '0.3.21';
     static AUTH_TOKEN = 'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
     static defaultFilename = '{user-name}(@{user-id})_{index}';
     static language = {

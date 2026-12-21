@@ -566,7 +566,7 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
     } : createElement(tag);
     sandbox.setTimeout = (callback, ms, ...args) => ms === 60000
         ? cleanupJobs.push(callback) : setTimeout(callback, ms, ...args);
-    sandbox.GM_download = () => assert.fail('Downloads must use the upstream Blob path');
+    sandbox.GM_download = () => assert.fail('Downloads must use Blob URLs');
     await check('confirmed edits skip estimated and actual size prompts through download; direct conversions still ask', async () => {
         const threshold = MediaSize.threshold, getImageData = context.getImageData;
         const colors = [0, 255].map(v => new Uint8ClampedArray(Array(8).fill([v, v, v, 255]).flat()));
@@ -946,7 +946,7 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
             assert.equal(scans, before);
         } finally { sandbox.document = oldDocument; delete sandbox.MutationObserver; }
     });
-    await check('upstream keyboard shortcut is disabled by default and persists explicit opt-in', async () => {
+    await check('keyboard shortcut is disabled by default and persists explicit opt-in', async () => {
         const values = new Map();
         sandbox.GM_getValue = async (key, fallback) => values.has(key) ? values.get(key) : fallback;
         sandbox.GM_setValue = async (key, value) => values.set(key, value);
