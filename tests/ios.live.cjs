@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { webkit } = require('playwright-core');
 
 const source = readFileSync(join(__dirname, '../ios/resolve.js'), 'utf8');
-const createResolver = new Function('WebView', 'Request', 'Alert', source + '\nreturn resolveMedia;');
+const createResolver = new Function('WebView', 'Request', source + '\nreturn resolveMedia;');
 const config = join(__dirname, 'ios.live.local.json');
 if (!existsSync(config)) {
   throw new Error('Create tests/ios.live.local.json with public X samples as described in README.md.');
@@ -47,17 +47,12 @@ async function check(browser, [id, expected]) {
       }
     }
     // 选择 MP4 和最高档；仅检查清单，不下载视频或图片。
-    class Alert {
-      actions = [];
-      addAction(label) { this.actions.push(label); }
-      addCancelAction(label) { assert.equal(label, '取消'); }
-      async presentSheet() {
-        assert.ok(this.actions.length > 0);
-        return 0;
-      }
+    async function choose(title, labels) {
+      assert.ok(title && labels.length > 0);
+      return 0;
     }
-    const resolveMedia = createResolver(WebView, Request, Alert);
-    const files = await resolveMedia(id);
+    const resolveMedia = createResolver(WebView, Request);
+    const files = await resolveMedia(id, choose);
     assert.equal(files.length, expected.length);
     for (const [index, { url, ext, convert }] of files.entries()) {
       const [want, fragment] = expected[index].split(' ');

@@ -13,8 +13,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 HERE = Path(__file__).resolve().parent
 # The installed v9 script and bookmark are shared across workflow fixes.
 NAME = "X-Media-v9"
-SHORTCUT = "X-Media-v9.1"
-RELEASE = "v9.2"
+RELEASE = "v9.4"
+SHORTCUT = "X-Media-v9.3"
 SCRIPTABLE = "dk.simonbs.Scriptable"
 RUN_SCRIPT = "UnifiedRunScriptIntent"
 BOOKMARK = "CreateFileBookmarkIntent"
@@ -34,6 +34,8 @@ SAME_ID = rf"^({POST_ID})(?:[\s,，、]+\1)*\s*$"
 CONFIRMED = rf"(?i)^\s*(?:{POST_PREFIX})?({POST_ID}){POST_SUFFIX}\s*$"
 FILENAME = r"xm9-[0-9a-f]{32}-[1-9][0-9]?\.(?:jpg|png|webp|gif|mp4)"
 MANIFEST = rf"\A{FILENAME}(?:\n{FILENAME})*\z"
+LABEL = r" · (?![^\r\n]*(?i:https?://))\S[^\r\n]*"
+MENU = rf"\AMENU ([0-9a-f]{{32}})\n(1{LABEL}(?:\n2{LABEL}(?:\n3{LABEL})?)?)\z"
 
 
 def converter_source():
@@ -116,6 +118,10 @@ def workflow() -> dict:
         return action("text.match", label, text=text(value),
                       WFMatchTextPattern=pattern, WFMatchTextCaseSensitive=True)
 
+    def capture(matches, index, label):
+        return action("text.match.getgroup", label, matches=attachment(matches),
+                      WFGetGroupType="Group At Index", WFGroupIndex=str(index))
+
     def alert_and_exit(message):
         action("alert", WFAlertActionTitle=SHORTCUT, WFAlertActionCancelButtonShown=False,
                WFAlertActionMessage=message)
@@ -147,24 +153,30 @@ def workflow() -> dict:
     checked = match(selected, CONFIRMED, "已确认的帖子")
     valid = identifier("valid link")
     if_present(checked, valid)
-    group = action("text.match.getgroup", "匹配的编号", matches=attachment(checked),
-                   WFGetGroupType="Group At Index", WFGroupIndex="1")
+    group = capture(checked, 1, "匹配的编号")
     post_id = action("gettext", "帖子编号", WFTextActionText=text(group))
-    action(RUN_SCRIPT, "Script Result",
-           AppIntentDescriptor={
-               "TeamIdentifier": "8NQFWJHC63", "BundleIdentifier": SCRIPTABLE,
-               "AppIntentIdentifier": RUN_SCRIPT, "Name": "Scriptable",
-           },
-           savedScript={"title": {"key": NAME}, "identifier": NAME, "symbol": {"systemName": "curlybraces"}},
-           inputType="text", text=attachment(post_id),
-           OpenWhenRun=False, allowLongRunning=True, ShowWhenRun=False)
+    request = {"Type": "Variable", "VariableName": "媒体请求"}
+    action("setvariable", WFVariableName=request["VariableName"], WFInput=attachment(post_id))
     action("conditional", GroupingIdentifier=valid, WFControlFlowMode=1)
     alert_and_exit("没有识别到帖子。请在 X 中复制帖子链接后重试，或只填入 /status/ 后的数字。")
     action("conditional", GroupingIdentifier=valid, WFControlFlowMode=2)
     action("conditional", GroupingIdentifier=setup, WFControlFlowMode=1)
     action(BOOKMARK, name=NAME, location=attachment(folder), ShowWhenRun=False)
     alert_and_exit("本机文件夹书签已创建。请在 X 中分享一条公开帖给此快捷指令。")
-    result = action("conditional", "If Result", GroupingIdentifier=setup, WFControlFlowMode=2)
+    action("conditional", GroupingIdentifier=setup, WFControlFlowMode=2)
+
+    # One format choice, up to 99 file choices and the final manifest.
+    rounds = identifier("request loop")
+    action("repeat.count", GroupingIdentifier=rounds, WFControlFlowMode=0, WFRepeatCount=102)
+    result = action(RUN_SCRIPT, "Script Result",
+                    AppIntentDescriptor={
+                        "TeamIdentifier": "8NQFWJHC63", "BundleIdentifier": SCRIPTABLE,
+                        "AppIntentIdentifier": RUN_SCRIPT, "Name": "Scriptable",
+                    },
+                    savedScript={"title": {"key": NAME}, "identifier": NAME,
+                                 "symbol": {"systemName": "curlybraces"}},
+                    inputType="text", text=attachment(request),
+                    OpenWhenRun=False, allowLongRunning=True, ShowWhenRun=False)
 
     # Test text matches, not literal equality on an untyped App Intent result.
     for status, pattern in (("已取消", r"\ACANCEL\z"), ("处理失败", r"\AERROR ")):
@@ -176,6 +188,25 @@ def workflow() -> dict:
             action("exit")
         action("conditional", GroupingIdentifier=guard, WFControlFlowMode=2)
 
+    # Keep the opaque token out of the native picker and its labels out of the reply.
+    menu, choice = identifier("has menu"), identifier("made choice")
+    options = match(result, MENU, "待选菜单")
+    if_present(options, menu)
+    ticket = capture(options, 1, "请求标识")
+    labels = capture(options, 2, "选项文字")
+    items = action("text.split", "选项列表", text=text(labels), WFTextSeparator="New Lines")
+    picked = action("choosefromlist", "所选项目", WFInput=attachment(items),
+                    WFChooseFromListActionPrompt="选择保存格式或大小",
+                    WFChooseFromListActionSelectMultiple=False, WFChooseFromListActionSelectAll=False)
+    number = match(picked, r"\A[123](?= · \S)", "所选序号")
+    if_present(number, choice)
+    reply = action("gettext", "选择结果", WFTextActionText=text(ticket, ":", number))
+    action("setvariable", WFVariableName=request["VariableName"], WFInput=attachment(reply))
+    action("conditional", GroupingIdentifier=choice, WFControlFlowMode=1)
+    action("exit")
+    action("conditional", GroupingIdentifier=choice, WFControlFlowMode=2)
+    action("conditional", GroupingIdentifier=menu, WFControlFlowMode=1)
+
     # Validate the entire manifest before any lookup. Reject paths, unexpected
     # suffixes and malformed rows instead of saving a partial gallery.
     safe = identifier("valid manifest")
@@ -184,13 +215,18 @@ def workflow() -> dict:
     loop = identifier("loop")
     action("repeat.each", GroupingIdentifier=loop, WFControlFlowMode=0, WFInput=attachment(lines))
     action("documentpicker.open", "媒体文件", WFFile=attachment(folder), WFShowFilePicker=False,
-           WFGetFilePath=text({"Type": "Variable", "VariableName": "Repeat Item"}),
+           WFGetFilePath=text({"Type": "Variable", "VariableName": "Repeat Item 2"}),
            WFFileErrorIfNotFound=True, WFGetFolderContents=False)
     files = action("repeat.each", "Repeat Results", GroupingIdentifier=loop, WFControlFlowMode=2)
     action("savetocameraroll", WFInput=file_input(files))
+    action("exit")
     action("conditional", GroupingIdentifier=safe, WFControlFlowMode=1)
     alert_and_exit("没有收到有效的本机媒体文件名，请检查 Scriptable 中的 X-Media-v9 脚本。")
     action("conditional", GroupingIdentifier=safe, WFControlFlowMode=2)
+    action("conditional", GroupingIdentifier=menu, WFControlFlowMode=2)
+    action("nothing")
+    action("repeat.count", GroupingIdentifier=rounds, WFControlFlowMode=2)
+    alert_and_exit("选择次数超出上限。请重新分享帖子。")
 
     return {
         "WFWorkflowActions": actions,

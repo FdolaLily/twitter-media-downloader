@@ -10,9 +10,9 @@
 - `package.json`：版本与检查命令；运行检查需要 Node.js 20 或更高版本。
 - `README.md`：安装、行为约定、验证方法及已知限制。
 - `PRODUCT.md`：裁剪预览的交互和可访问性原则。
-- iOS 仅直连 X。原图、原生 GIF 直接保存，动图自动转 GIF，普通视频按帖选 MP4 或 GIF。转换上限 120 秒、100 MiB。超过 10 MiB 的 MP4 至多列三档，GIF 按成品大小分档并保留帧序和时长。
-- `ios/build.py` 生成 v9.1 工作流，脚本与书签均名为 X-Media-v9。无输入运行设置书签。分享原文和系统 URL 按帖去重，无法唯一识别时手动输入。仅传 ID 文本，脚本运行一次，按安全文件名从本机读取并统一存相簿。禁用动态脚本和 Base64 媒体传输。见 `ios/安装说明.txt`。
-- iOS GIF 调色板刷新时保护大面积纯色，避免把黑底和暗灰合并。用 `node tests/ios.gif.test.cjs <构建目录>` 检查背景、帧时序与分档。
+- iOS 仅直连 X。原图、原生 GIF 直接保存，动图自动转 GIF，普通视频按帖选 MP4 或 GIF。转换上限 120 秒、100 MiB。超过 10 MiB 的 MP4 至多列三档，GIF 编码超过 10 MiB 即暂停选档，确认后重新读取源视频，按所选上限保帧保时长。
+- `ios/build.py` 生成 v9.3 工作流，脚本与书签均名为 X-Media-v9。无输入运行设置书签。分享链接按帖去重。首次传 ID，后台脚本不弹窗，原生菜单按需回传临时标识和序号，30 分钟过期。禁止跨应用传媒体 URL、源码或 Base64 文件。按安全文件名从本机统一存相簿，见 `ios/安装说明.txt`。
+- iOS GIF 使用进度轮询，避免等待单次长回调。保护纯色背景，兼容 AVC 轨末尾填充和时间取整。用 `node tests/ios.gif.test.cjs <构建目录>` 检查成品。
 - `npm test` 含 iOS 离线检查。工作流另用 `python -B -m unittest discover -s tests -p test_ios_workflow.py` 检查。`npm run test:ios:live` 用 WebKit 读取本地 `tests/ios.live.local.json` 指定的公开样本，配置不入库，联网检查不等同实机验收。
 
 ## 修改约定

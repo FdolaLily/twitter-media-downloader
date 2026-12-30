@@ -14,9 +14,10 @@ locally. See the [installation guide](README.md) for setup and platform limits.
   ask once per post whether to save MP4 or GIF.
 - Convert the entire eligible video, preserving frame order and timing.
   Reduce dimensions to meet the chosen size. Keep solid backgrounds stable.
-- Pass only the post ID to the installed script. Return filenames from a
-  local folder and save the completed batch to Photos. Cancel without
-  saving a partial batch.
+- Pass the post ID to the installed script once. Show choices in Shortcuts,
+  then resume with a temporary token and the selected option number.
+  Keep URLs and media local to the script. Save the completed batch from
+  the shared folder to Photos. Cancel without saving a partial batch.
 
 ## Desktop GIF editor
 

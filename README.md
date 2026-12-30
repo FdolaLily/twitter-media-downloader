@@ -6,8 +6,8 @@
 
 | | 浏览器 · Tampermonkey | iPhone · 快捷指令 + Scriptable |
 | --- | --- | --- |
-| 当前版本 | [油猴脚本 0.3.23](script.js) | [X-Media v9.2 安装说明](ios/安装说明.txt) |
-| 从哪里开始 | 帖子互动栏的下载或转 GIF 按钮 | X 的分享菜单 → X-Media-v9.1 |
+| 当前版本 | [油猴脚本 0.3.23](script.js) | [X-Media v9.4 安装说明](ios/安装说明.txt) |
+| 从哪里开始 | 帖子互动栏的下载或转 GIF 按钮 | X 的分享菜单 → X-Media-v9.3 |
 | 普通视频 | 下载 MP4，或单独点击转 GIF | 每帖选择一次 MP4 或 GIF |
 | 动图 | 默认保存当前打开或播放的动图，可开启整帖下载 | 自动保存为 GIF，无需选择格式 |
 | 视频转 GIF | 可剪辑，默认 15 秒，上限可调至 120 秒 | 最长 120 秒，按源视频帧时序转换整段 |
@@ -70,12 +70,12 @@ X 动图按 15 fps 采样，独立限制 120 秒。普通视频可指定最长�
 
 ## iOS 快捷指令
 
-**v9.2 更新了 Scriptable 脚本，快捷指令仍为 v9.1。** 这次更新修复了转 GIF 时黑色背景随前景变色的问题。快捷指令调用的脚本和文件夹均保留名称 `X-Media-v9`。
+**v9.4 更新了本机 GIF 转换脚本。** 如果已安装 X-Media-v9.3 快捷指令，只需替换 Scriptable 里的 `X-Media-v9` 脚本。格式和大小仍由快捷指令显示，默认关闭「运行时打开」。
 
 | 安装文件 | 用途 |
 | --- | --- |
-| `X-Media-v9.1.shortcut` | 在分享菜单中提取帖子编号，读取本机文件并保存到相簿 |
-| `X-Media-v9.scriptable` | 在 Scriptable 内解析公开帖、下载媒体和转换 GIF。脚本首行含 `X-Media-v9 \| v9.2` |
+| `X-Media-v9.3.shortcut` | 提取帖子编号、显示系统选择列表，读取本机文件并保存到相簿 |
+| `X-Media-v9.scriptable` | 在 Scriptable 内解析公开帖、下载媒体和转换 GIF。脚本首行含 `X-Media-v9 \| v9.4` |
 | `X-Media-v9.js.txt` | 同一脚本的文本备份，可用于手动替换代码 |
 
 ### 首次安装
@@ -83,22 +83,24 @@ X 动图按 15 fps 采样，独立限制 120 秒。普通视频可指定最长�
 仓库提供 [iOS 源码](ios/) 和 [构建脚本](ios/build.py)。已有签名安装包可直接解压。若从源码构建，在 Mac 的仓库根目录运行 `python3 ios/build.py ../X-Media-iOS --sign`，将生成的 ZIP 传到 iPhone。带 `.unsigned` 的工作流需先签名。
 
 1. 用 [Scriptable](https://apps.apple.com/cn/app/scriptable/id1405459188) 导入 `X-Media-v9.scriptable`，确认脚本名为 `X-Media-v9`。
-2. 在「文件 → 我的 iPhone」新建专用文件夹 `X-Media-v9`，添加 `X-Media-v9.1.shortcut` 时选中它。
-3. 在「快捷指令」App 中单独运行一次 X-Media-v9.1，创建文件夹书签。
-4. 在 X 中打开公开帖，点「分享 → 通过其他方式分享」，选择 **X-Media-v9.1**。
+2. 在「文件 → 我的 iPhone」新建专用文件夹 `X-Media-v9`，添加 `X-Media-v9.3.shortcut` 时选中它。
+3. 在「快捷指令」App 中单独运行一次 X-Media-v9.3，创建文件夹书签。
+4. 在 X 中打开公开帖，点「分享 → 通过其他方式分享」，选择 **X-Media-v9.3**。
 
-**从 v9.1 升级**时只需替换 Scriptable 中原来的 `X-Media-v9` 脚本，保留文件夹和书签。若仍在使用 v9 快捷指令，还需添加 v9.1 并选择原文件夹。更新后重新分享原帖即可生成新的 GIF。
+**从 v9 至 v9.2 升级时需要更新两份文件。** 替换 Scriptable 中的 `X-Media-v9`，再添加 v9.3 快捷指令，选择原文件夹。已有书签可以沿用。
 
 ### 格式与文件大小
 
 - 原图和原生 GIF 直接保存。X 用 MP4 存储的动图自动转成 GIF。普通视频可选 MP4 或 GIF，超出转换限制时仍可保存 MP4。
 - 普通视频转 GIF 最长 120 秒，源文件上限 100 MiB，不提供时间轴裁剪。转换按源视频的帧时间戳保留帧序和时长，GIF 计时精度为 0.01 秒。
 - 已知文件大小不超过 10 MiB 时跳过大小选择。较大的 MP4 提供最多三种 X 实际可用的版本，多版本大小不明时也会询问。
-- 转换后的 GIF 按大档成品的实际体积判断。超过 10 MiB 时可选大、中、小三档，文件上限分别为 20、10、5 MiB，长边上限分别为 960、480、320 像素。优先缩小画面，保留帧数。
+- GIF 编码输出一旦超过 10 MiB 即暂停选档。大、中、小档上限分别为 20、10、5 MiB，长边最多 960、480、320 像素。菜单会按素材调整尺寸上限，未超限的小文件直接保存。
 
 ### 分享与权限
 
-快捷指令同时检查分享原文和系统识别的链接。同一帖的重复链接会合并，无法确定唯一帖子时可手动粘贴链接或输入编号。每次分享只向固定脚本传一次帖子编号。脚本直连 X 并返回本机文件名。
+快捷指令同时检查分享原文和系统识别的链接。同一帖的重复链接会合并，无法确定唯一帖子时可手动粘贴链接或输入编号。首次调用只传帖子编号。没有菜单时只调用一次。选择格式或大小后，快捷指令将临时标识和选项序号回传给同一脚本。脚本复用已解析的帖子和测量结果。GIF 选档后重新读取一次视频源，只完整编码所选档位。脚本会检查处理进度，解码停滞时尝试兼容方式，若页面无响应则提示重试。
+
+待选任务只在 Scriptable 私有缓存中暂存，处理完成后清理。取消不会保存部分结果。超过 30 分钟的缓存会在之后运行时尝试清理，选择失效时请重新分享。
 
 iOS 仍可能询问文件夹、照片或跨应用共享权限。脚本在后续运行时尝试清理超过 24 小时、仍有记录且未改动的中转文件。保存失败时可先查看专用目录。书签失效、找不到脚本或长视频转换中断时，请看[完整安装与排查说明](ios/安装说明.txt)。
 
@@ -252,22 +254,23 @@ CDN, conversion service or external executable is required.
 For a new installation, [build a signed ZIP](#ios-build-and-tests) or use
 an existing signed package. Import **X-Media-v9.scriptable** into
 Scriptable under the name **X-Media-v9**, then add the signed
-**X-Media-v9.1** shortcut. Select a dedicated folder under **On My iPhone**.
+**X-Media-v9.3** shortcut. Select a dedicated folder under **On My iPhone**.
 Tap the shortcut once without input to create the Scriptable file bookmark.
-In X, share a public post with **X-Media-v9.1**.
+In X, share a public post with **X-Media-v9.3**.
 
-For the **v9.2** colour fix, replace the existing **X-Media-v9** script
-in place. Keep the v9.1 shortcut, folder and bookmark. If you are
-still using the original v9 shortcut, add v9.1 and select the existing
-folder as well.
+For v9.4, replace the **X-Media-v9** script in place. Keep the v9.3
+shortcut and bookmark. When upgrading from v9 through v9.2, also import
+**X-Media-v9.3.shortcut** and select the same folder as before.
 
 The shortcut checks both the original share text and detected URLs. It
 accepts repeated links to the same post. If no unique post is found, paste
 one link or enter its ID when prompted. Clipboard access is manual.
 
-When you share a public post from X, the shortcut passes only the post ID
-as text to a single **Run Script** action. Scriptable contacts X, downloads
-the media, converts GIFs locally and returns a list of filenames. Shortcuts
+Each share starts with a text post ID. Direct saves run the script once.
+When a choice is needed, Shortcuts shows a native list and sends only a
+temporary token and option number back to Scriptable. Pending jobs expire
+after 30 minutes. The script contacts X, downloads the selected media,
+converts GIFs locally and returns a list of filenames. Shortcuts
 reads the files from the selected folder and saves the batch to Photos.
 Later runs try to remove unchanged temporary files older than 24 hours.
 iOS controls permission prompts and whether an app comes to the foreground.
@@ -283,10 +286,11 @@ X renditions, with estimated sizes when necessary. Multiple renditions with
 unknown sizes also prompt. The local converter uses the MP4 presentation
 timestamps and the bundled gifenc encoder. Common flat colours get reserved
 palette entries so that changes in the foreground do not tint a solid black
-background. Cumulative timing is rounded to 10 ms. If the encoded GIF exceeds
-10 MiB, choose large (already encoded), medium or small (estimated).
-These options cap the long edge at 960, 480 or
-320 pixels and the file at 20, 10 or 5 MiB while retaining all frames.
+background. Cumulative timing is rounded to 10 ms. Encoding pauses for a
+size choice as soon as the GIF exceeds 10 MiB. The script reads the video
+again and finishes only the selected tier. Large, medium and small are
+capped at 20, 10 and 5 MiB with a maximum long edge of 960, 480 and 320 px.
+The script polls for progress to detect stalled decoding and encoding.
 
 ## Development and validation
 

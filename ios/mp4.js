@@ -113,6 +113,7 @@ function readMp4Timeline(buffer) {
   let start = sorted[0].pts;
   const mediaEnd = start + (duration || dts);
   let end = mediaEnd;
+  let roundedEditEnd = false;
   check(Number.isSafeInteger(end) && end > sorted[total - 1].pts);
   const edits = one(track, 'edts', true);
   const list = edits && one(children(edits), 'elst', true);
@@ -128,6 +129,17 @@ function readMp4Timeline(buffer) {
     check(clock && span > 0 && Number.isSafeInteger(span * scale));
     start = offset;
     end = Math.min(end, start + span * scale / clock);
+    // 在两个时基的整数积上比较，严格小于一个电影时基单位且小于 1 ms。
+    // 只影响是否可直接解码，不延长实际播放时间。
+    // 部分带 B 帧的恒定帧率视频在 mdhd 多计了一个间隔。只有解码总时长、
+    // 帧数和每一个显示时间戳都能相互验证时，才忽略这一个尾部填充。
+    const step = dts / total;
+    const padded = ctts && start > 0 && Number.isInteger(step) && duration - dts === step &&
+      sorted.every((frame, i) => frame.pts === start + i * step);
+    const fullSpan = (padded ? dts : mediaEnd - start) * clock;
+    const gap = fullSpan - span * scale;
+    roundedEditEnd = Number.isSafeInteger(fullSpan) && gap >= 0 &&
+      gap * 1000 < scale * Math.min(clock, 1000);
   }
   const visible = sorted.filter((frame, i) =>
     frame.pts < end && (i + 1 === total || sorted[i + 1].pts > start));
@@ -145,7 +157,7 @@ function readMp4Timeline(buffer) {
   // 其它编码或缺少可靠的定位信息时，保留上面的时间表供系统视频解码器使用。
   function avcSamples() {
     const identity = [65536, 0, 0, 0, 65536, 0, 0, 0, 1073741824];
-    if (count !== total || start !== sorted[0].pts || end !== mediaEnd ||
+    if (count !== total || start !== sorted[0].pts || (end !== mediaEnd && !roundedEditEnd) ||
         sorted.some((f, i) => i && f.timestamp <= sorted[i - 1].timestamp) ||
         !identity.every((v, i) => i32(tkhd, matrix + i * 4) === v)) return null;
     const stsd = one(table, 'stsd');

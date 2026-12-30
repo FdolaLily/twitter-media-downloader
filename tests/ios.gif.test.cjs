@@ -7,30 +7,20 @@ const { makeVideo } = require('./fixtures/ios-video.cjs');
 
 const source = JSON.parse(readFileSync(join(process.argv[2], 'X-Media-v9.scriptable'), 'utf8')).script;
 const AsyncFunction = (async () => {}).constructor;
-const run = new AsyncFunction('args', 'WebView', 'Request', 'Script', 'Alert', 'FileManager', 'UUID', 'Data', source);
+const run = new AsyncFunction('args', 'WebView', 'Request', 'Script', 'FileManager', 'UUID', 'Data', 'Timer', source);
 const url = 'https://video.twimg.com/fixture/numbered.mp4';
 const id = '1900000000000000001';
 
-// Playwright normally awaits returned promises. WKWebView checks the immediate
-// value first, even when Scriptable will later receive a completion callback.
-function evaluateInWebView(page, js, callback) {
-  return page.evaluate(({ js, callback }) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Missing WebView completion')), 30000);
-    function finish(value) {
-      clearTimeout(timer);
-      resolve(value);
-    }
-    const completion = value => {
-      if (typeof value !== 'string') reject(new Error('Non-text callback payload'));
-      else finish(value);
-    };
-    // Direct eval keeps the local completion binding for the bundled code.
+// Playwright automatically awaits promises. Check the immediate value first
+// so a WebView command cannot accidentally return a promise across the bridge.
+function evaluateInWebView(page, js) {
+  return page.evaluate(js => {
     const immediate = eval(js);
     if (immediate != null && !['boolean', 'string', 'number'].includes(typeof immediate)) {
-      clearTimeout(timer);
-      reject(new Error('Unsupported immediate WebView result: ' + Object.prototype.toString.call(immediate)));
-    } else if (!callback) finish(immediate);
-  }), { js, callback });
+      throw new Error('Unsupported immediate WebView result: ' + Object.prototype.toString.call(immediate));
+    }
+    return immediate;
+  }, js);
 }
 
 // Decode the output independently. Reading just the header misses stale or reordered frames.
@@ -116,20 +106,39 @@ function checkBackground(frames) {
 
 async function exercise(browser, { fps, count, width, height, noise, dark, seek, native, choice, invalid }) {
   const page = await browser.newPage();
-  let mp4, output, requested = false, menus = 0, fetches = 0;
-  const local = new Map();
-  const temp = '/scratch/xm-0123456789abcdef0123456789abcdef';
+  let mp4, output, temp, requested = false, lookups = 0, fetches = 0, sequence = 0;
+  let starts = 0, polls = 0, takes = 0;
+  const local = new Map([['/album', true], ['/scratch', true], ['/cache', true]]);
+  const times = new Map();
+  const albumWrites = [];
+  const gifWrites = [];
+  function store(path, value) {
+    if (path.startsWith('/album/')) albumWrites.push(path);
+    if (path.endsWith('.gif')) gifWrites.push(path);
+    local.set(path, value);
+    times.set(path, new Date());
+  }
   const fm = {
     joinPath: (dir, name) => dir + '/' + name,
     bookmarkExists: () => true, bookmarkedPath: () => '/album',
-    isDirectory: p => p === '/album' || p === temp,
-    fileExists: p => p === '/album' || local.has(p),
-    isFileStoredIniCloud: () => false, temporaryDirectory: () => '/scratch',
-    createDirectory(p) { local.set(p, true); },
-    write(p, bytes) { local.set(p, bytes); },
-    writeString(p, content) { local.set(p, content); },
+    isDirectory: p => local.get(p) === true,
+    fileExists: p => local.has(p),
+    isFileStoredIniCloud: () => false, temporaryDirectory: () => '/scratch', cacheDirectory: () => '/cache',
+    createDirectory(p) { store(p, true); },
+    write: store, writeString: store,
+    read: p => local.get(p), readString: p => local.get(p),
+    modificationDate: p => times.get(p),
+    listContents(p) {
+      return [...local.keys()].filter(file => file.startsWith(p + '/'))
+        .map(file => file.slice(p.length + 1)).filter(name => !name.includes('/'));
+    },
     remove(p) {
-      for (const file of local.keys()) if (file === p || file.startsWith(p + '/')) local.delete(file);
+      for (const file of local.keys()) {
+        if (file === p || file.startsWith(p + '/')) {
+          local.delete(file);
+          times.delete(file);
+        }
+      }
     },
   };
   try {
@@ -160,13 +169,15 @@ async function exercise(browser, { fps, count, width, height, noise, dark, seek,
     class WebView {
       async loadRequest(req) {
         assert.equal(new URL(req.url).searchParams.get('id'), id);
+        lookups++;
         this.embed = true;
       }
       async loadHTML(html) {
         await page.setContent(html);
       }
       async loadFile(path) {
-        assert.equal(path, 'file://' + temp + '/local.html');
+        assert.match(path, /^file:\/\/\/scratch\/xm-[a-f0-9-]+\/local\.html$/i);
+        temp = path.slice('file://'.length, -'/local.html'.length);
         assert.ok(this.shouldAllowRequest({ url: 'file://' + temp + '/source.mp4' }));
         assert.ok(!this.shouldAllowRequest({ url: 'file:///private/file.mp4' }));
         await page.setContent(local.get(temp + '/local.html'));
@@ -180,22 +191,13 @@ async function exercise(browser, { fps, count, width, height, noise, dark, seek,
         assert.ok(this.shouldAllowRequest({ url }));
         assert.ok(!this.shouldAllowRequest({ url: 'https://other.test/' }));
         assert.ok(!js.includes(url), 'Code must not contain media addresses');
-        const response = await evaluateInWebView(page, js, callback);
+        assert.ok(!callback, 'GIF conversion must not wait for WebView completion callbacks');
+        if (js.startsWith('window.xm.start(')) starts++;
+        if (js === 'window.xm.status()') polls++;
+        if (js === 'window.xm.take()') takes++;
+        const response = await evaluateInWebView(page, js);
         if (typeof response === 'string') assert.ok(response.length <= 256 * 1024);
         return response;
-      }
-    }
-    class Alert {
-      labels = [];
-      addAction(label) { this.labels.push(label); }
-      addCancelAction(label) { assert.equal(label, '取消'); }
-      async presentSheet() {
-        menus++;
-        assert.deepEqual(this.labels.map(label => label[0]), ['大', '中', '小']);
-        assert.match(this.labels[0], /MiB/);
-        assert.match(this.labels[1], /约/);
-        assert.match(this.labels[2], /约/);
-        return choice;
       }
     }
     class Request {
@@ -208,26 +210,81 @@ async function exercise(browser, { fps, count, width, height, noise, dark, seek,
         return mp4;
       }
     }
-    const script = { setShortcutOutput(value) { output = value; }, complete() {} };
-    await run({ shortcutParameter: id }, WebView, Request, script, Alert, { local: () => fm },
-      { string: () => '0123456789abcdef0123456789abcdef' }, { fromBytes: bytes => Buffer.from(bytes) });
-    assert.ok(!local.has(temp), 'Temporary source should have been cleaned up');
+    const uuid = { string: () => '0123456789abcdef01234567' + (++sequence).toString(16).padStart(8, '0') };
+    async function invoke(shortcutParameter) {
+      const outputs = [];
+      let completed = 0;
+      const script = { setShortcutOutput(value) { outputs.push(value); }, complete() { completed++; } };
+      const timers = new Set();
+      const Timer = {
+        schedule(ms, repeats, callback) {
+          assert.equal(repeats, false);
+          const handle = setTimeout(() => {
+            timers.delete(handle);
+            callback();
+          }, ms);
+          timers.add(handle);
+          return { invalidate() { clearTimeout(handle); timers.delete(handle); } };
+        },
+      };
+      // Enforce a test deadline outside the page, even if its event loop stalls.
+      let deadline;
+      try {
+        await Promise.race([
+          run({ shortcutParameter }, WebView, Request, script, { local: () => fm }, uuid,
+            { fromBytes: bytes => Buffer.from(bytes) }, Timer),
+          new Promise((_, reject) => {
+            deadline = setTimeout(() => reject(new Error('GIF script did not finish')), 90000);
+          }),
+        ]);
+        assert.equal(timers.size, 0, 'Script left timers running');
+      } finally {
+        clearTimeout(deadline);
+        for (const timer of timers) clearTimeout(timer);
+      }
+      assert.equal(outputs.length, 1);
+      assert.equal(completed, 1);
+      assert.equal(lookups, 1, 'A menu reply should not resolve the post again');
+      assert.deepEqual(fm.listContents('/scratch'), [], 'Temporary source should have been cleaned up');
+      return outputs[0];
+    }
+    output = await invoke(id);
     if (invalid) {
       assert.match(output, /^ERROR .*MP4/);
       return;
     }
     if (count / fps > 120) {
       assert.match(output, /^ERROR .*120 秒/);
-      assert.equal(menus, 0);
       return;
     }
-    assert.equal(menus, choice === undefined ? 0 : 1, output.slice(0, 90));
     assert.equal(fetches, 1);
-    if (choice === -1) {
-      assert.equal(output, 'CANCEL');
-      return;
+    if (choice !== undefined) {
+      const [header, ...labels] = output.split('\n');
+      assert.match(header, /^MENU [0-9a-f]{32}$/);
+      assert.equal(labels.length, 3);
+      for (const [i, tier] of ['大', '中', '小'].entries()) {
+        assert.ok(labels[i].startsWith((i + 1) + ' · 第 1 项 · GIF ' + tier + ' · '), labels[i]);
+        assert.match(labels[i], /[≤约]\s*\d+(?:\.\d+)?\s*MiB/);
+      }
+      assert.ok(!output.includes(url));
+      const token = header.slice(5);
+      const cache = '/cache/X-Media-v9-menus/' + token;
+      assert.deepEqual(fm.listContents(cache), ['state.json']);
+      assert.equal(starts, 1);
+      assert.ok(polls > 0);
+      assert.equal(takes, 0, 'No GIF bytes should cross the bridge before selection');
+      assert.deepEqual(gifWrites, [], 'No GIF should be staged before selection');
+      assert.deepEqual(albumWrites, []);
+      // Native menu cancellation ends the shortcut without resuming the script.
+      if (choice === -1) return;
+      output = await invoke(token + ':' + (choice + 1));
+      assert.equal(fetches, 2, 'Each tier needs one new fetch of the source video');
+      assert.equal(starts, 2, 'The selected tier should encode directly');
+      assert.equal(fm.fileExists(cache), false, 'Consumed menu should be removed');
     }
     assert.match(output, /^xm9-[0-9a-f]{32}-1\.gif$/);
+    assert.ok(takes > 0, 'Expected a GIF transfer after conversion');
+    assert.deepEqual(albumWrites, ['/album/' + output]);
     assert.equal(requested, !!native);
     const result = await page.evaluate(inspect, { dark, fps });
     assert.deepEqual(result.ids, Array.from({ length: count }, (_, i) => i));

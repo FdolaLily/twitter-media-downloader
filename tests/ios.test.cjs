@@ -4,7 +4,7 @@ const { join } = require('node:path');
 const test = require('node:test');
 
 const source = readFileSync(join(__dirname, '../ios/resolve.js'), 'utf8');
-const createResolver = new Function('WebView', 'Request', 'Alert', source + '\nreturn resolveMedia;');
+const createResolver = new Function('WebView', 'Request', source + '\nreturn resolveMedia;');
 const MiB = 1024 * 1024;
 const length = bytes => ({ headers: { 'Content-Length': String(bytes) } });
 const id = '1900000000000000001';
@@ -32,15 +32,9 @@ const movie = (...variants) => ({ type: 'video', video_info: { duration_millis: 
 // Simulate the Scriptable bridge while running the real code on both sides.
 function device(posts, options = {}) {
   const state = { pages: [], heads: [], menus: [], scripts: [] };
-  class Alert {
-    actions = [];
-    addAction(label) { this.actions.push(label); }
-    addCancelAction(label) { this.cancel = label; }
-    async presentSheet() {
-      assert.equal(this.cancel, '取消');
-      const index = state.menus.push(this) - 1;
-      return options.selections?.[index] ?? 0;
-    }
+  async function pick(title, actions) {
+    const index = state.menus.push({ title, actions }) - 1;
+    return options.selections?.[index] ?? 0;
   }
   class Request {
     constructor(url) { this.url = url; }
@@ -85,7 +79,8 @@ function device(posts, options = {}) {
       return new Promise(resolve => evaluate(resolve, this.location, performance, fetch));
     }
   }
-  state.resolve = createResolver(WebView, Request, Alert);
+  const resolveMedia = createResolver(WebView, Request);
+  state.resolve = (id, choose = pick, cache) => resolveMedia(id, choose, cache);
   return state;
 }
 
@@ -206,6 +201,49 @@ test('取消格式或清晰度选择时丢弃整份下载清单', async () => {
     assert.equal(phone.menus.length, selections.length);
     if (item === video && selections.length === 1) assert.deepEqual(phone.heads, []);
   }
+});
+
+test('原生菜单暂停后只重放选择，JSON 恢复不重读引用帖、不重复测量', async () => {
+  const posts = {
+    [id]: { ...post(), quoted_tweet: { id_str: '123' }, text: '不应缓存的帖子正文' },
+    123: { ...post(video, animated, video), id_str: '123', user: { name: '无关作者' } },
+  };
+  const pause = new Error('等待快捷指令选择');
+  const menus = [], answers = [];
+  let cache = {};
+  async function resume() {
+    const phone = device(posts, { head: length(12 * MiB) });
+    let cursor = 0;
+    const files = phone.resolve(id, async (title, labels) => {
+      const index = cursor++;
+      if (index < answers.length) {
+        assert.deepEqual({ title, labels }, menus[index]);
+        return answers[index];
+      }
+      menus.push({ title, labels });
+      throw pause;
+    }, cache);
+    if (answers.length < 3) await assert.rejects(files, error => error === pause);
+    else assert.deepEqual(await files, [mp4File('middle'), gifFile('gif'), mp4File('low')]);
+    assert.deepEqual(phone.pages, answers.length === 0 ? [id, '123'] : []);
+    assert.deepEqual(phone.heads, answers.length === 1 ? ['best', 'middle', 'low'].map(n => mp4(n).url) : []);
+    const saved = JSON.stringify(cache);
+    assert.doesNotMatch(saved, /不应缓存的帖子正文|无关作者|quoted_tweet|mediaDetails/);
+    assert.deepEqual(JSON.parse(saved), cache);
+    cache = JSON.parse(saved);
+  }
+  await resume();
+  assert.equal(cache.items.length, 3);
+  assert.equal(cache.prepared, undefined);
+  for (const answer of [0, 1, 2]) {
+    answers.push(answer);
+    await resume();
+  }
+  assert.deepEqual(menus.map(m => m.title), ['视频保存为', '第 1 项 · 选择 MP4 清晰度', '第 3 项 · 选择 MP4 清晰度']);
+  const cancel = device({});
+  assert.equal(await cancel.resolve(id, async title => title.includes('第 3 项') ? -1 : 0, cache), null);
+  assert.deepEqual(cancel.pages, []);
+  assert.deepEqual(cancel.heads, []);
 });
 
 test('原生 GIF 直接保存，不探测、不弹格式或大小菜单', async () => {

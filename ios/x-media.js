@@ -1,13 +1,13 @@
-// Entry point of the installed Scriptable script. The builder embeds both
-// modules once. The caller supplies only a decimal string, never source code.
-async function planFor(postId) {
+// The initial request is a decimal post ID. Only native menu choices resume
+// a private, short-lived job. Neither JavaScript nor URLs cross this bridge.
+async function planFor(postId, choose, state) {
   /*__RESOLVER__*/
-  return resolveMedia(postId);
+  return resolveMedia(postId, choose, state);
 }
 
-async function convertVideo(url) {
+async function convertVideo(url, tier, edge) {
   /*__CONVERTER__*/
-  return makeGif(url);
+  return makeGif(url, tier, edge);
 }
 
 const folderBookmark = 'X-Media-v9';
@@ -15,7 +15,7 @@ const filePattern = /^xm9-[0-9a-f]{32}-[1-9]\d?\.(?:jpg|png|webp|gif|mp4)$/;
 const videoPattern = /^https:\/\/video\.twimg\.com\/(?:[\w-]+\/)*[\w-]+\.mp4(?:\?[\w%&=.+~-]+)?$/;
 
 function sharedFolder(fm) {
-  const setup = '请先在快捷指令 App 中单独运行 X-Media-v9，完成本机文件夹设置。';
+  const setup = '请先在快捷指令 App 中单独运行 X-Media-v9.3，完成本机文件夹设置。';
   let path;
   try {
     if (fm.bookmarkExists(folderBookmark)) path = fm.bookmarkedPath(folderBookmark);
@@ -76,20 +76,26 @@ async function originalData({ url, ext }) {
   return data;
 }
 
-async function downloadPost() {
-  const parameter = args.shortcutParameter ?? args.plainTexts?.[0];
-  const id = Array.isArray(parameter) && parameter.length === 1 ? parameter[0] : parameter;
-  if (typeof id !== 'string' || !/^[1-9]\d{0,19}$/.test(id)) {
-    throw new Error('没有收到完整的帖子编号。请在 X 分享菜单中选择 X-Media-v9。');
-  }
-  const fm = FileManager.local();
-  const folder = sharedFolder(fm);
-  maintainCache(fm, folder);
-  const plan = await planFor(id);
-  if (plan === null) return 'CANCEL';
-  if (!Array.isArray(plan) || !plan.length || plan.length > 99) throw new Error('没有可保存的媒体。');
-  plan.forEach(checkItem);
-  const key = UUID.string().toLowerCase().replace(/-/g, '');
+const menuLifetime = 30 * 60 * 1000;
+const expired = '选择已过期或缓存已被清理，请在 X 中重新分享。';
+
+// Cancelling a native list stops Shortcuts immediately. Only prune our own
+// expired private job directories, never anything in the shared folder.
+function pruneMenus(fm, root) {
+  try {
+    if (!fm.fileExists(root)) return;
+    for (const name of fm.listContents(root)) {
+      if (!/^[0-9a-f]{32}$/.test(name)) continue;
+      const dir = fm.joinPath(root, name);
+      const path = fm.joinPath(dir, 'state.json');
+      const stamp = fm.modificationDate(fm.fileExists(path) ? path : dir);
+      if (stamp && Date.now() - stamp.getTime() > menuLifetime) fm.remove(dir);
+    }
+  } catch { /* A stale cache must not block a new share. */ }
+}
+
+// Write to the shared folder only once all choices have been made.
+async function exportFiles(fm, folder, plan, key, gifData) {
   const names = [];
   let complete = false;
   try {
@@ -97,8 +103,8 @@ async function downloadPost() {
       const name = 'xm9-' + key + '-' + (index + 1) + '.' + item.ext;
       const path = fm.joinPath(folder, name);
       if (!filePattern.test(name) || fm.fileExists(path)) throw new Error('临时文件名冲突，请重试。');
-      const data = item.convert ? await convertVideo(item.url) : await originalData(item);
-      if (data === null) return 'CANCEL';
+      const data = item.convert ? gifData(index) : await originalData(item);
+      if (!data) throw new Error(expired);
       names.push(name);
       fm.write(path, data);
       if (!fm.fileExists(path) || fm.isDirectory(path)) throw new Error('本地文件写入失败，请检查目录权限和剩余空间。');
@@ -112,6 +118,104 @@ async function downloadPost() {
         const path = fm.joinPath(folder, name);
         try { if (fm.fileExists(path) && !fm.isDirectory(path)) fm.remove(path); } catch {}
       }
+    }
+  }
+}
+
+async function downloadPost() {
+  const parameter = args.shortcutParameter ?? args.plainTexts?.[0];
+  const input = Array.isArray(parameter) && parameter.length === 1 ? parameter[0] : parameter;
+  const reply = typeof input === 'string' && /^([0-9a-f]{32}):([1-3])$/.exec(input);
+  if (!reply && (typeof input !== 'string' || !/^[1-9]\d{0,19}$/.test(input))) {
+    throw new Error('没有收到完整的帖子编号。请在 X 分享菜单中选择 X-Media-v9.3。');
+  }
+  const fm = FileManager.local();
+  const folder = sharedFolder(fm);
+  maintainCache(fm, folder);
+  const root = fm.joinPath(fm.cacheDirectory(), folderBookmark + '-menus');
+  pruneMenus(fm, root);
+  const key = UUID.string().toLowerCase().replace(/-/g, '');
+  if (!/^[0-9a-f]{32}$/.test(key)) throw new Error('无法创建本地任务。');
+  let dir, paused = false, job = { id: input, answers: [], source: {} };
+  const choice = reply ? Number(reply[2]) - 1 : -1;
+  if (reply) {
+    const previous = fm.joinPath(root, reply[1]);
+    const path = fm.joinPath(previous, 'state.json');
+    if (!fm.fileExists(path)) throw new Error(expired);
+    try { job = JSON.parse(fm.readString(path)); } catch { throw new Error(expired); }
+    if (!job || job.folder !== folder || !Number.isFinite(job.time) ||
+        Date.now() - job.time > menuLifetime || !Number.isInteger(job.count) ||
+        choice >= job.count || !/^[1-9]\d{0,19}$/.test(job.id)) throw new Error(expired);
+    dir = previous;
+    if (!job.plan) job.answers.push(choice);
+  }
+
+  function workspace() {
+    const next = fm.joinPath(root, key);
+    if (dir === next) return next;
+    if (fm.fileExists(next)) throw new Error('任务编号冲突，请重新分享。');
+    if (dir) fm.move(dir, next);
+    else fm.createDirectory(next, true);
+    dir = next;
+    return dir;
+  }
+  function menu(labels) {
+    if (!labels.length || labels.length > 3 || labels.some(s => !s || /[\r\n]|:\/\//.test(s))) {
+      throw new Error('无法生成选择列表。');
+    }
+    const path = fm.joinPath(workspace(), 'state.json');
+    fm.writeString(path, JSON.stringify({ ...job, folder, count: labels.length, time: Date.now() }));
+    if (!fm.fileExists(path)) throw new Error('无法暂存选项，请检查本机空间。');
+    paused = true;
+    return ['MENU ' + key, ...labels.map((label, i) => (i + 1) + ' · ' + label)].join('\n');
+  }
+  const gifPath = i => fm.joinPath(dir, (i + 1) + '.gif');
+  try {
+    if (!job.plan) {
+      // Replay only decisions, using the cached X metadata and measurements.
+      let cursor = 0, pending;
+      function choose(title, labels) {
+        if (cursor < job.answers.length) return job.answers[cursor++];
+        pending = labels.map(label => title + ' · ' + label);
+        throw new Error('MENU');
+      }
+      try { job.plan = await planFor(job.id, choose, job.source); }
+      catch (error) {
+        if (pending) return menu(pending);
+        throw error;
+      }
+      delete job.source;
+      delete job.answers;
+    }
+    const plan = job.plan;
+    if (plan === null) return 'CANCEL';
+    if (!Array.isArray(plan) || !plan.length || plan.length > 99) throw new Error('没有可保存的媒体。');
+    plan.forEach(checkItem);
+    const many = plan.filter(item => item.convert).length > 1;
+    let single;
+    for (const [i, item] of plan.entries()) {
+      if (!item.convert || i < (job.waiting ?? 0)) continue;
+      const resume = i === job.waiting;
+      // A menu holds only the suggested maximum edge. Render the chosen tier once.
+      if (resume && !job.edges?.[choice]) throw new Error(expired);
+      const gif = await convertVideo(item.url, resume ? choice : 0, resume ? job.edges[choice] : 0);
+      if (gif === null) return 'CANCEL';
+      if (gif.choices) {
+        if (resume) throw new Error('GIF 选档未生效，请更新脚本后重新分享。');
+        job.waiting = i;
+        job.edges = gif.edges;
+        return menu(gif.choices.map(label => '第 ' + (i + 1) + ' 项 · ' + label));
+      }
+      if (many) {
+        workspace();
+        fm.write(gifPath(i), gif);
+        if (!fm.fileExists(gifPath(i))) throw new Error('无法暂存 GIF。');
+      } else single = gif;
+    }
+    return await exportFiles(fm, folder, plan, key, i => single || fm.read(gifPath(i)));
+  } finally {
+    if (dir && !paused) {
+      try { if (fm.fileExists(dir)) fm.remove(dir); } catch { /* Expiry handles interrupted cleanup. */ }
     }
   }
 }

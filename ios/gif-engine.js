@@ -18,37 +18,42 @@ function gifFrameDelays(times) {
 function decodeAvc(buffer, info, paint) {
   return new Promise((resolve, reject) => {
     const { codec, description, samples } = info.avc;
-    let decoder, queued = 0, drawn = 0, flushing = false, done = false;
-    // Fall back if a hardware decoder stalls. A long clip with progressing
-    // frames must not be restarted merely because of its total running time.
-    let lastProgress = 0;
+    let decoder, queued = 0, drawn = 0, feeding = false, flushing = false, done = false;
+    // Some WebViews drain the input queue without dispatching dequeue. Check
+    // progress against the last painted frame, including while waiting for flush.
+    let lastProgress = performance.now();
     const timer = setInterval(() => {
-      if (drawn === lastProgress) finish(new Error('视频解码没有进展。'));
-      lastProgress = drawn;
-    }, 8000);
+      if (performance.now() - lastProgress >= 8000) finish(new Error('视频解码没有进展。'));
+      else feed();
+    }, 100);
     function finish(error) {
       if (done) return;
       done = true;
       clearInterval(timer);
-      if (decoder && decoder.state !== 'closed') decoder.close();
+      try { if (decoder && decoder.state !== 'closed') decoder.close(); }
+      catch { /* Cleanup must not hide an encoding error or leave the promise pending. */ }
       if (error) reject(error);
       else resolve();
     }
     function feed() {
-      if (done || flushing) return;
+      if (done || flushing || feeding) return;
+      feeding = true;
       try {
-        while (queued < samples.length && decoder.decodeQueueSize < 8) {
+        // Dequeued samples may still hold decoded surfaces. Bound both queues
+        // while leaving room for AVC frame reordering.
+        while (!done && queued < samples.length && queued - drawn < 24 && decoder.decodeQueueSize < 8) {
           const sample = samples[queued++];
           decoder.decode(new EncodedVideoChunk({
             type: sample.key ? 'key' : 'delta', timestamp: sample.timestamp,
             data: new Uint8Array(buffer, sample.offset, sample.size),
           }));
         }
-        if (queued === samples.length) {
+        if (!done && queued === samples.length) {
           flushing = true;
           decoder.flush().then(() => finish(drawn === info.count ? null : new Error('解码帧数不符。')), finish);
         }
       } catch (error) { finish(error); }
+      finally { feeding = false; }
     }
     try {
       decoder = new VideoDecoder({
@@ -57,10 +62,15 @@ function decodeAvc(buffer, info, paint) {
           try {
             if (done) return;
             const expected = Math.round(info.times[drawn] * 1e6);
-            if (frame.timestamp !== expected) throw new Error('视频解码顺序异常。');
-            paint(frame, drawn++);
+            if (drawn >= info.count || frame.timestamp !== expected) throw new Error('视频解码顺序异常。');
+            paint(frame, drawn);
+            drawn++;
+            lastProgress = performance.now();
           } catch (error) { finish(error); }
-          finally { frame.close(); }
+          finally {
+            try { frame.close(); } catch (error) { finish(error); }
+          }
+          feed();
         },
       });
       decoder.configure({ codec, description });
@@ -76,19 +86,20 @@ async function seekFrames(buffer, info, paint) {
   const video = document.createElement('video');
   video.muted = video.playsInline = true;
   video.preload = 'auto';
-  document.body.appendChild(video);
   const src = URL.createObjectURL(new Blob([buffer], { type: 'video/mp4' }));
-  function waitForFrame(start, target) {
+  function waitForFrame(start, target, index) {
     return new Promise((resolve, reject) => {
       // loadeddata can be suppressed on mobile and is not fired on every seek.
       const events = ['loadeddata', 'canplay', 'seeked', 'timeupdate'];
       const timer = setTimeout(failed, target == null ? 10000 : 6000);
-      const poll = setInterval(ready, 100);
+      const poll = setInterval(ready, 25);
       function clear() {
         clearTimeout(timer);
         clearInterval(poll);
-        for (const event of events) video.removeEventListener(event, ready);
-        video.removeEventListener('error', failed);
+        try {
+          for (const event of events) video.removeEventListener(event, ready);
+          video.removeEventListener('error', failed);
+        } catch { /* The video element may have been detached. */ }
       }
       function failed() {
         clear();
@@ -96,28 +107,35 @@ async function seekFrames(buffer, info, paint) {
       }
       function ready() {
         if (video.seeking || video.readyState < 2) return;
-        if (target != null && Math.abs(video.currentTime - target) > 0.01) return;
+        if (target != null) {
+          // A delayed event from the preceding seek can be within 10 ms of
+          // the target on a short frame. Require the actual frame interval.
+          const time = video.currentTime;
+          if (!(time >= info.times[index] && time < info.times[index + 1]) || Math.abs(time - target) > 0.01) return;
+        }
         clear();
         resolve();
       }
-      for (const event of events) video.addEventListener(event, ready);
-      video.addEventListener('error', failed);
-      try { start(); } catch { failed(); }
+      try {
+        for (const event of events) video.addEventListener(event, ready);
+        video.addEventListener('error', failed);
+        start();
+      } catch { failed(); }
     });
   }
   try {
+    document.body.appendChild(video);
     await waitForFrame(() => { video.src = src; video.load(); });
     for (let i = 0; i < info.count; i++) {
       const time = (info.times[i] + info.times[i + 1]) / 2;
       if (time >= video.duration) throw new Error('视频时间表与可播放时长不符。');
-      await waitForFrame(() => { video.currentTime = time; }, time);
+      await waitForFrame(() => { video.currentTime = time; }, time, i);
       paint(video, i);
     }
   } finally {
-    video.removeAttribute('src');
-    video.load();
-    video.remove();
-    URL.revokeObjectURL(src);
+    try { video.removeAttribute('src'); video.load(); } catch {}
+    try { video.remove(); } catch {}
+    try { URL.revokeObjectURL(src); } catch {}
   }
 }
 
@@ -229,12 +247,13 @@ function frameMapper(colors) {
   };
 }
 
-async function encodeXGif(buffer, limitMiB, maxEdge = 960) {
+async function encodeXGif(buffer, limitMiB, maxEdge, preview, progress) {
   if (!buffer.byteLength || buffer.byteLength > 100 * 1024 * 1024) throw new Error('源视频为空或超过 100 MiB。');
   const info = readMp4Timeline(buffer);
   if (info.duration > 120) throw new Error('源视频超过 120 秒，无法完整转为 GIF。');
   const delays = gifFrameDelays(info.times);
   const limit = limitMiB * 1024 * 1024;
+  const threshold = 10 * 1024 * 1024;
   const longest = Math.max(info.width, info.height);
   // Bound the initial work for long, high resolution clips without dropping frames.
   const scale = Math.sqrt(8 * limit / (info.width * info.height * info.count));
@@ -248,15 +267,21 @@ async function encodeXGif(buffer, limitMiB, maxEdge = 960) {
     const encoder = TmdGifenc.GIFEncoder();
     const colors = limit / info.count < 1200 ? 64 : 256;
     const mapFrame = frameMapper(colors);
-    let written = 0;
-    function paint(frame, index) {
+    let written = 0, paintError;
+    function writeFrame(frame, index) {
       ctx.drawImage(frame, 0, 0, width, height);
       const rgba = ctx.getImageData(0, 0, width, height).data;
       const { pixels, palette } = mapFrame(rgba);
       encoder.writeFrame(pixels, width, height, { palette, delay: delays[index], repeat: 0 });
       written++;
+      progress();
       const bytes = encoder.bytesView().byteLength;
+      if (preview && bytes > threshold) throw new GifOverflow(bytes * info.count / written);
       if (bytes >= limit) throw new GifOverflow(bytes * info.count / written);
+    }
+    function paint(frame, index) {
+      try { writeFrame(frame, index); }
+      catch (error) { paintError = error; throw error; }
     }
     try {
       if (fast) await decodeAvc(buffer, info, paint);
@@ -264,13 +289,24 @@ async function encodeXGif(buffer, limitMiB, maxEdge = 960) {
       if (written !== info.count) throw new Error('输出帧数与源视频不符。');
       encoder.finish();
       const bytes = encoder.bytesView();
+      if (preview && bytes.byteLength > threshold) throw new GifOverflow(bytes.byteLength);
       if (bytes.byteLength > limit) throw new GifOverflow(bytes.byteLength);
       return { bytes, count: written, duration: info.duration, fps: info.fps, width, height };
     } catch (error) {
       if (error instanceof GifOverflow) {
+        // At 10 MiB the size menu is inevitable. Do not finish, resize or
+        // transfer a large file before the user has chosen a tier.
+        if (preview) {
+          const cap = error.estimate > limit
+            ? Math.max(48, Math.floor(edge * 0.82 * Math.sqrt(limit / error.estimate))) : edge;
+          return { menu: true, constrained: error.estimate > limit,
+            width: Math.max(1, Math.round(info.width * cap / longest)),
+            height: Math.max(1, Math.round(info.height * cap / longest)),
+            count: info.count, duration: info.duration };
+        }
         if (edge <= 48) throw new Error('保留全部帧后仍超过上限，请选择更大的文件档位。');
         edge = Math.max(48, Math.floor(edge * 0.92 * Math.sqrt(limit / error.estimate)));
-      } else if (fast) {
+      } else if (fast && !paintError) {
         fast = false;
       } else {
         throw error;
@@ -291,7 +327,7 @@ async function readVideoBytes() {
       xhr.open('GET', 'source.mp4');
       xhr.responseType = 'arraybuffer';
       xhr.timeout = 30000;
-      xhr.onerror = xhr.ontimeout = () => reject(new Error('无法读取临时视频文件。'));
+      xhr.onerror = xhr.onabort = xhr.ontimeout = () => reject(new Error('无法读取临时视频文件。'));
       xhr.onload = () => xhr.response?.byteLength ? resolve(xhr.response) : xhr.onerror();
       xhr.send();
     });
@@ -319,27 +355,28 @@ async function readVideoBytes() {
 }
 
 window.xm = (() => {
-  let buffer, bytes, offset, longest;
+  let bytes, offset, status;
+  // A native Shortcuts size selection resumes in a new WebView.
+  const longest = Number(document.body.dataset.edge);
   async function encode(index) {
-    if (!buffer) buffer = await readVideoBytes();
+    const buffer = await readVideoBytes();
     if (!buffer) return { retry: true };
-    const edge = index === 0 ? 960 : index === 1
-      ? Math.min(480, Math.round(longest * 0.75)) : Math.min(320, Math.round(longest * 0.5));
-    bytes = null;
-    const result = await encodeXGif(buffer, [20, 10, 5][index], edge);
+    status = { pending: true, frames: 0 };
+    const result = await encodeXGif(buffer, [20, 10, 5][index], longest || 960, !longest, () => status.frames++);
+    if (result.menu) return result;
     const { width, height, count, duration, fps } = result;
-    longest = Math.max(width, height);
     bytes = result.bytes;
     offset = 0;
     return { width, height, count, duration, fps, size: bytes.length };
   }
   return {
-    encode(index, complete) {
-      encode(index).then(info => complete(JSON.stringify(info)),
-        e => complete(JSON.stringify({ error: String(e?.message || 'GIF 转换失败。') })));
+    start(index) {
+      status = { pending: true, frames: -1 };
+      encode(index).then(info => { status = info; },
+        e => { status = { error: String(e?.message || 'GIF 转换失败。') }; });
     },
+    status() { return JSON.stringify(status); },
     take() {
-      buffer = null;
       const stop = Math.min(offset + 128 * 1024, bytes.length);
       let text = '';
       // Use non-control UTF-16 code units for a lossless local WebView bridge.

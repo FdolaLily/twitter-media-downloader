@@ -8,8 +8,8 @@ const test = require('node:test');
 const template = readFileSync(join(__dirname, '../ios/x-media.js'), 'utf8');
 const AsyncFunction = (async () => {}).constructor;
 const run = new AsyncFunction('args', 'Script', 'FileManager', 'Request', 'UUID', 'testResolve', 'testConvert',
-  template.replace('/*__RESOLVER__*/', 'return await testResolve(postId);')
-    .replace('/*__CONVERTER__*/', 'return await testConvert(url);'));
+  template.replace('/*__RESOLVER__*/', 'return await testResolve(postId, choose, state);')
+    .replace('/*__CONVERTER__*/', 'return await testConvert(url, tier, edge);'));
 
 const id = '1900000000000000001';
 const photo = { url: 'https://pbs.twimg.com/media/a_B-2?format=jpg&name=orig', ext: 'jpg', convert: false };
@@ -43,22 +43,43 @@ async function device(plan, options = {}) {
     joinPath: (dir, name) => dir + '/' + name,
     fileExists: path => folders.has(path) || files.has(path) || receipts.has(path),
     cacheDirectory: () => cacheRoot,
-    createDirectory: path => folders.add(path),
+    createDirectory(path) {
+      folders.add(path.slice(0, path.lastIndexOf('/')));
+      folders.add(path);
+    },
     modificationDate: path => new Date(times.get(path) ?? Date.now()),
-    listContents: dir => [...receipts.keys()].filter(path => path.startsWith(dir + '/'))
-      .map(path => path.slice(dir.length + 1)),
+    listContents: dir => [...folders, ...receipts.keys()].filter(path => path.startsWith(dir + '/'))
+      .map(path => path.slice(dir.length + 1)).filter(name => !name.includes('/')),
     writeString(path, text) {
       receipts.set(path, text);
       times.set(path, Date.now());
     },
     readString: path => receipts.get(path),
+    read: path => files.get(path),
     write(path, value) {
       state.writes.push(path);
       files.set(path, value);
       times.set(path, Date.now());
       if (state.writes.length === options.diskFailure) throw new Error('disk full');
     },
-    remove(path) { files.delete(path); receipts.delete(path); },
+    move(from, to) {
+      assert.ok(folders.has(from) && !folders.has(to));
+      folders.delete(from);
+      folders.add(to);
+      for (const map of [files, receipts, times]) {
+        for (const [key, value] of [...map]) {
+          if (!key.startsWith(from + '/')) continue;
+          map.set(to + key.slice(from.length), value);
+          map.delete(key);
+        }
+      }
+    },
+    remove(path) {
+      folders.delete(path);
+      for (const map of [files, receipts, times]) {
+        for (const key of map.keys()) if (key === path || key.startsWith(path + '/')) map.delete(key);
+      }
+    },
   };
   class Request {
     constructor(url) { this.url = url; }
@@ -77,9 +98,9 @@ async function device(plan, options = {}) {
     }
   }
   await run(options.args || { shortcutParameter: id }, Script, { local: () => fm }, Request,
-    { string: () => 'BA987654-3210-4FED-8CBA-0123456789AB' },
-    async postId => { state.ids.push(postId); return plan; },
-    async url => { state.conversions.push(url); return options.cancelGif ? null : data(456); });
+    { string: () => options.key || 'BA987654-3210-4FED-8CBA-0123456789AB' },
+    options.resolve || (async postId => { state.ids.push(postId); return plan; }),
+    options.convert || (async url => { state.conversions.push(url); return options.cancelGif ? null : data(456); }));
   assert.equal(state.completed, 1);
   assert.equal(state.outputs.length, 1);
   state.result = state.outputs[0];
@@ -108,6 +129,65 @@ test('文本参数保留完整帖子 ID，缺失或非数字输入不解析也�
     assert.deepEqual(bad.ids, []);
     assert.deepEqual(bad.writes, []);
   }
+});
+
+test('格式与清晰度从原生菜单恢复，只下载所选文件，旧编号不能复用', async () => {
+  const a = 'a'.repeat(32), b = 'b'.repeat(32), c = 'c'.repeat(32);
+  const resolve = async (postId, choose, source) => {
+    assert.equal(postId, id);
+    source.items ??= [video, photo];
+    assert.equal(await choose('视频保存为', ['MP4', 'GIF']), 0);
+    assert.equal(await choose('清晰度', ['大', '中', '小']), 2);
+    return source.items;
+  };
+  const first = await device(null, { key: a, resolve });
+  assert.equal(first.result, 'MENU ' + a + '\n1 · 视频保存为 · MP4\n2 · 视频保存为 · GIF');
+  const resume = (input, key) => device(null, { storage: first.storage, key, resolve, args: { shortcutParameter: input } });
+  assert.match((await resume(a + ':3', b)).result, /^ERROR /);
+  const second = await resume(a + ':1', b);
+  assert.equal(second.result, 'MENU ' + b + '\n1 · 清晰度 · 大\n2 · 清晰度 · 中\n3 · 清晰度 · 小');
+  assert.deepEqual([...first.requests, ...second.requests], []);
+  assert.deepEqual([...first.writes, ...second.writes], []);
+  assert.match((await resume(a + ':1', c)).result, /^ERROR /);
+  const done = await resume(b + ':3', c);
+  assert.deepEqual(done.requests, [video.url, photo.url]);
+  assert.equal(done.result, 'xm9-' + c + '-1.mp4\nxm9-' + c + '-2.jpg');
+  assert.match((await resume(b + ':3', c)).result, /^ERROR /);
+});
+
+test('多动图只完整编码所选档位，待选时本机共享目录为空', async () => {
+  const a = 'a'.repeat(32), b = 'b'.repeat(32), c = 'c'.repeat(32);
+  const calls = [];
+  const convert = async (url, tier, edge) => {
+    calls.push([tier, edge]);
+    return edge ? data(tier ? 210 : 900) : { choices: ['GIF 大', 'GIF 中', 'GIF 小'], edges: [800, 480, 320] };
+  };
+  const first = await device([animation, photo, animation], { key: a, convert });
+  const storage = first.storage;
+  assert.ok(first.result.startsWith('MENU ' + a + '\n1 · 第 1 项'));
+  const second = await device(null, { key: b, storage, convert, args: { shortcutParameter: a + ':1' } });
+  assert.ok(second.result.startsWith('MENU ' + b + '\n1 · 第 3 项'));
+  assert.deepEqual([...first.writes, ...second.writes].filter(p => p.startsWith(local + '/')), []);
+  const done = await device(null, { key: c, storage, convert, args: { shortcutParameter: b + ':2' } });
+  assert.deepEqual(calls, [[0, 0], [0, 800], [0, 0], [1, 480]]);
+  assert.deepEqual(done.result.split('\n').map(name => done.files.get(local + '/' + name).size), [900, 123, 210]);
+  assert.ok(![...done.files.keys()].some(p => p.includes('-menus/')));
+});
+
+test('取消后仅清理过期的私有暂存，拒绝过期选择和伪造路径', async () => {
+  const key = 'd'.repeat(32);
+  const convert = async () => ({ choices: ['大', '中', '小'], edges: [960, 480, 320] });
+  const { storage } = await device([animation], { key, convert });
+  const path = [...storage.receipts.keys()].find(p => p.endsWith('/state.json'));
+  assert.ok(path);
+  storage.times.set(path, Date.now() - 31 * 60 * 1000);
+  for (const input of [key + ':1', '../' + key + ':1', key + ':0', key + ':4']) {
+    const bad = await device(null, { storage, args: { shortcutParameter: input } });
+    assert.match(bad.result, /^ERROR /);
+    assert.deepEqual(bad.requests, []);
+  }
+  assert.deepEqual([...storage.files.keys()], existing.map(name => local + '/' + name));
+  assert.equal(storage.receipts.size, 0);
 });
 
 test('解析或转码取消均不返回部分成功清单，不清除已有文件', async () => {

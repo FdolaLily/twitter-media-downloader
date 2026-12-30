@@ -69,12 +69,13 @@ function photoURL(url) {
 
 const MiB = 1024 * 1024;
 const sizeThreshold = 10 * MiB;
+const videoAddress = /^https:\/\/video\.twimg\.com\/(?:[\w-]+\/)*[\w-]+\.mp4(?:\?[\w%&=.+~-]+)?$/;
 
 function mp4Variants(variants) {
   const unique = new Map();
   for (const variant of variants) {
     if (variant?.content_type !== 'video/mp4' || typeof variant.url !== 'string') continue;
-    if (!/^https:\/\/video\.twimg\.com\/(?:[\w-]+\/)*[\w-]+\.mp4(?:\?[\w%&=.+~-]+)?$/.test(variant.url)) continue;
+    if (!videoAddress.test(variant.url)) continue;
     const bitrate = Number(variant.bitrate);
     unique.set(variant.url, { url: variant.url, bitrate: Number.isFinite(bitrate) && bitrate > 0 ? bitrate : 0 });
   }
@@ -103,22 +104,15 @@ function planItem(item, index) {
       if (url) return { number, url };
     }
     const videos = mp4Variants(variants);
-    if (videos.length) return { number, videos, animated, duration: Number(item.video_info.duration_millis) / 1000 };
+    const duration = Number(item.video_info?.duration_millis) / 1000;
+    if (videos.length) return { number, videos, animated, duration: Number.isFinite(duration) ? duration : null };
   }
   throw new Error('第 ' + number + ' 项没有可用的 X 原图或 MP4 直链。');
 }
 
-async function choose(title, actions) {
-  const sheet = new Alert();
-  sheet.title = title;
-  for (const action of actions) sheet.addAction(action);
-  sheet.addCancelAction('取消');
-  const index = await sheet.presentSheet();
-  return Number.isInteger(index) && index >= 0 && index < actions.length ? index : -1;
-}
-
 // 只探测需比较版本或限制转码源大小的视频。原始文件在实际下载时校验。
 async function readHead(url) {
+  if (typeof url !== 'string' || !videoAddress.test(url)) throw new Error('视频地址无效。');
   const request = new Request(url);
   request.method = 'HEAD';
   request.timeoutInterval = 8;
@@ -160,13 +154,13 @@ function videoLabel(choice, index, choices) {
     choice.bitrate && (choice.bitrate / 1e6).toFixed(2) + ' Mbps'].filter(Boolean).join(' · ');
 }
 
-async function prepare(item, head) {
-  const { number, url, videos, duration, convert } = item;
+async function prepare(item, head, convertVideo) {
+  const { number, url, videos, duration } = item;
   if (url) {
     const ext = url.match(/\?format=(jpe?g|png|webp|gif)&/)[1].replace('jpeg', 'jpg');
     return { url, ext, convert: false };
   }
-  if (convert) {
+  if (item.animated || convertVideo) {
     if (videos.length === 1) return videoFile(videos[0].url, true);
     for (const source of videos) {
       const { bytes } = await measure(head, number, source.url);
@@ -189,9 +183,7 @@ async function prepare(item, head) {
   return videoFile(choices[0].url, false);
 }
 
-// 仅规划下载。所有弹窗确认后按帖内顺序返回文件，取消则整帖返回 null。
-async function resolveMedia(id) {
-  if (!validPostID(id)) throw new Error('帖子 ID 无效，请从 X 重新分享。');
+async function loadItems(id) {
   const post = await loadPost(id);
   let items = mediaOf(post);
   if (!items.length && post.quoted_tweet) {
@@ -203,34 +195,39 @@ async function resolveMedia(id) {
     items = mediaOf(quote.mediaDetails?.length ? quote : await loadPost(quote.id_str));
   }
   if (!items.length) throw new Error('此帖及其直接引用中没有可下载的图片或视频。');
-  const plan = items.map(planItem);
-  const hasVideo = plan.some(item => item.videos && !item.animated);
+  return items.map(planItem);
+}
+
+// 快捷指令可能在任一菜单暂停。仅暂存当前帖的媒体规格和测量结果，按原顺序重放选择。
+async function resolveMedia(id, choose, state = {}) {
+  if (!validPostID(id)) throw new Error('帖子 ID 无效，请从 X 重新分享。');
+  if (!state.items) state.items = await loadItems(id);
+  const hasVideo = state.items.some(item => item.videos && !item.animated);
   let convert = false;
   if (hasVideo) {
-    const overLimit = plan.some(item => item.videos && !item.animated && item.duration > 120);
-    const mode = overLimit
-      ? await choose('视频超过 120 秒，无法完整转为 GIF', ['保存原视频（MP4）'])
-      : await choose('视频保存为', ['原视频（MP4）', 'GIF 动图（最多 120 秒）']);
-    if (mode < 0) return null;
+    const overLimit = state.items.some(item => item.videos && !item.animated && item.duration > 120);
+    const labels = overLimit ? ['保存原视频（MP4）'] : ['原视频（MP4）', 'GIF 动图（最多 120 秒）'];
+    const mode = await choose(overLimit ? '视频超过 120 秒，无法完整转为 GIF' : '视频保存为', labels);
+    if (!Number.isInteger(mode) || mode < 0 || mode >= labels.length) return null;
     convert = mode === 1;
   }
-  for (const item of plan) {
-    if (!item.videos) continue;
-    item.convert = item.animated || convert;
-    if (item.convert && item.duration > 120) throw new Error('视频超过 120 秒，无法完整转为 GIF。');
+  if (!state.prepared) {
+    if (state.items.some(item => (item.animated || convert) && item.duration > 120)) {
+      throw new Error('视频超过 120 秒，无法完整转为 GIF。');
+    }
+    const cache = new Map();
+    function head(url) {
+      if (!cache.has(url)) cache.set(url, readHead(url));
+      return cache.get(url);
+    }
+    state.prepared = await Promise.all(state.items.map(item => prepare(item, head, convert)));
   }
-  const cache = new Map();
-  function head(url) {
-    if (!cache.has(url)) cache.set(url, readHead(url));
-    return cache.get(url);
-  }
-  const prepared = await Promise.all(plan.map(item => prepare(item, head)));
   const files = [];
-  for (const item of prepared) {
+  for (const item of state.prepared) {
     if (!item.choices) files.push(item);
     else {
       const selected = await choose(item.title, item.choices.map(videoLabel));
-      if (selected < 0) return null;
+      if (!Number.isInteger(selected) || !item.choices[selected]) return null;
       files.push(videoFile(item.choices[selected].url, false));
     }
   }
