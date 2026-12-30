@@ -2,10 +2,23 @@
 
 ## Users and purpose
 
-Twitter/X users saving media through a Tampermonkey userscript. The GIF editor
-helps choose a short segment visually before local conversion.
+People save Twitter/X images, videos and GIFs through a desktop Tampermonkey
+userscript or an iPhone share sheet shortcut. Both versions convert media
+locally. See the [installation guide](README.md) for setup and platform limits.
 
-## Interaction principles
+## iPhone share sheet
+
+- Keep sharing a single public post simple. Resolve repeated links to one
+  post ID and only ask for input when the post cannot be determined.
+- Save images and animations without a format prompt. For regular video,
+  ask once per post whether to save MP4 or GIF.
+- Convert the entire eligible video, preserving frame order and timing.
+  Reduce dimensions to meet the chosen size. Keep solid backgrounds stable.
+- Pass only the post ID to the installed script. Return filenames from a
+  local folder and save the completed batch to Photos. Cancel without
+  saving a partial batch.
+
+## Desktop GIF editor
 
 - Show retained and removed regions using both color and pattern.
 - Use one filmstrip timeline with a draggable playhead; avoid an extra preview bar.

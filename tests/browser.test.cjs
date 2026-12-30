@@ -29,27 +29,27 @@ async function launch() {
     throw new Error('Install Edge or Chrome, or run npx playwright-core install chromium.\n' + errors.join('\n'));
 }
 
-async function setup(page) {
+async function setup(page, seconds = 20) {
     page.setDefaultTimeout(8000);
     const url = 'https://x.com/sample/status/123';
     await page.route('**/*', route => route.request().url() === url
         ? route.fulfill({ contentType: 'text/html', body: fixture }) : route.abort());
     await page.goto(url);
     await page.addScriptTag({ path: path.join(__dirname, 'fixtures', 'motion.js') });
-    await page.evaluate(() => {
+    await page.evaluate(seconds => {
         const stored = new Map();
         window.GM_getValue = async (key, fallback) => stored.get(key) ?? fallback;
         window.GM_setValue = async (key, value) => stored.set(key, value);
-        window.sample = URL.createObjectURL(createMotionWebM());
+        window.sample = URL.createObjectURL(createMotionWebM(seconds));
         window.records = [];
         window.requests = [];
-    });
+    }, seconds);
     const entry = 'new TwitterMediaDownloaderApp().init();';
     assert.ok(source.includes(entry));
     await page.evaluate(`(async () => {
         ${source.replace(entry, '')}
         const app = window.app = new TwitterMediaDownloaderApp();
-        window.gifTest = { createGifCore, TmdGifenc, FrameDiff, GifWriter };
+        window.gifTest = { createGifCore, TmdGifenc, FrameDiff, GifWriter, GifConverter, FrameGrabber };
         window.setPickerThreshold = bytes => { MediaSize.threshold = bytes; };
         TwitterAPI.fetchTweetJson = async id => {
             requests.push(id);
@@ -159,25 +159,27 @@ async function selectRange(page, start, end) {
     await at(page, start, end, end);
 }
 
-async function verifyGif(page, file) {
-    assert.match(file.suggestedFilename(), /\.gif$/i);
-    const bytes = fs.readFileSync(await file.path());
-    assert.equal(bytes.subarray(0, 6).toString(), 'GIF89a');
-    assert.ok(bytes.length <= 5 * 1024 * 1024);
-    const decoded = await page.evaluate(async base64 => {
+async function decodeMotionGif(page, bytes) {
+    return page.evaluate(async base64 => {
         const data = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
         const reader = new ImageDecoder({ type: 'image/gif', data });
         await reader.tracks.ready;
         await reader.completed;
         const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-        const frames = [];
-        let duration = 0;
+        // Sample at the fixture's coordinates even when the downloaded GIF is smaller.
+        ctx.canvas.width = 320;
+        ctx.canvas.height = 180;
+        ctx.imageSmoothingEnabled = false;
+        const frames = [], delays = [];
+        let colors;
         try {
             for (let frameIndex = 0; frameIndex < reader.tracks.selectedTrack.frameCount; frameIndex++) {
                 const { image } = await reader.decode({ frameIndex });
-                duration += image.duration;
-                ctx.drawImage(image, 0, 0);
+                delays.push(image.duration);
+                ctx.drawImage(image, 0, 0, 320, 180);
                 image.close();
+                // The first frame has a flat patch away from the moving square and counter.
+                if (!frameIndex) colors = new Set(new Uint32Array(ctx.getImageData(128, 48, 32, 32).data.buffer)).size;
                 // Each source frame carries its own eight-bit serial number.
                 const pixels = ctx.getImageData(12, 12, 85, 1).data;
                 let id = 0;
@@ -185,9 +187,17 @@ async function verifyGif(page, file) {
                 frames.push(id);
             }
         } finally { reader.close(); }
-        return { frames, duration };
+        return { frames, delays, colors };
     }, bytes.toString('base64'));
-    assert.equal(decoded.duration, 18000000);
+}
+
+async function verifyGif(page, file) {
+    assert.match(file.suggestedFilename(), /\.gif$/i);
+    const bytes = fs.readFileSync(await file.path());
+    assert.equal(bytes.subarray(0, 6).toString(), 'GIF89a');
+    assert.ok(bytes.length <= 5 * 1024 * 1024);
+    const decoded = await decodeMotionGif(page, bytes);
+    assert.equal(decoded.delays.reduce((sum, delay) => sum + delay, 0), 18000000);
     assert.deepEqual(decoded.frames, Array.from({ length: 180 }, (_, i) => 10 + i));
 }
 
@@ -374,6 +384,110 @@ test('Offline browser acceptance', { timeout: 120000 }, async t => {
         assert.deepEqual(await saveAndRoute(), [second, second]);
     });
 
+    await t.test('small X animations and native GIFs offer resolution choices when enabled', async t => {
+        const animation = await browser.newPage({ offline: true });
+        t.after(() => animation.close());
+        animation.on('pageerror', err => errors.push(err.message));
+        await setup(animation, 1);
+        await animation.evaluate(() => {
+            window.galleryMedia = [{ type: 'animated_gif', media_url_https: 'https://pbs.twimg.com/tweet_video_thumb/a.jpg',
+                video_info: { variants: [{ url: sample, content_type: 'video/mp4' }] } }];
+        });
+        const download = animation.locator('article button.tmd-action');
+        async function readGif(trigger, width, height) {
+            const [file] = await Promise.all([animation.waitForEvent('download'), trigger.click()]);
+            await animation.waitForFunction(() => !document.querySelector('article .tmd-action.loading'));
+            const bytes = fs.readFileSync(await file.path());
+            assert.equal(bytes.subarray(0, 6).toString(), 'GIF89a');
+            assert.ok(bytes.length < 10 * 1024 * 1024);
+            assert.deepEqual([bytes.readUInt16LE(6), bytes.readUInt16LE(8)], [width, height]);
+            return bytes;
+        }
+
+        const original = await readGif(download, 320, 180);
+        const decoded = await decodeMotionGif(animation, original);
+        assert.equal(decoded.colors, 1);
+        assert.ok(decoded.frames.length > 1);
+
+        await animation.evaluate(() => app.ui.showModal('settings'));
+        const alwaysShow = option(animation, 'gifAlwaysShowSettings');
+        assert.equal(await alwaysShow.isChecked(), false);
+        assert.equal(await option(animation, 'maxSide').inputValue(), 'original');
+        assert.equal(await option(animation, 'sourceQuality').inputValue(), 'highest');
+        assert.equal(await option(animation, 'dither').inputValue(), 'off');
+        assert.equal(await option(animation, 'compression').inputValue(), 'off');
+        await alwaysShow.check();
+        await animation.locator('button.tmd-btn-save').click();
+        await animation.locator('.tmd-modal-wrapper').waitFor({ state: 'detached' });
+
+        await download.click();
+        const picker = animation.locator('dialog.tmd-size[open]');
+        const choices = picker.locator('.tmd-size-option');
+        assert.ok(await choices.first().locator('input').isChecked());
+        assert.match(await choices.first().innerText(), /320 × 180/);
+        assert.match(await choices.last().innerText(), /160 × 90/);
+        await choices.last().locator('input').check();
+        const confirm = picker.locator('[data-action="confirm"]');
+        await readGif(confirm, 160, 90);
+
+        // Reuse the first real download as a native GIF with known frames and timing.
+        await animation.evaluate(base64 => {
+            const data = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+            const url = URL.createObjectURL(new Blob([data], { type: 'image/gif' }));
+            galleryMedia[0].video_info.variants = [{ url, content_type: 'image/gif' }];
+        }, original.toString('base64'));
+        await download.click();
+        assert.ok(await picker.locator('input[value="original"]').isChecked());
+        assert.deepEqual(await readGif(confirm, 320, 180), original);
+        await download.click();
+        await picker.locator('input[value="small"]').check();
+        const scaled = await readGif(confirm, 160, 90);
+        assert.deepEqual(await decodeMotionGif(animation, scaled), decoded);
+    });
+
+    await t.test('full 256-colour frames keep every opaque colour through the worker and GIF writer', async () => {
+        await page.evaluate(async () => {
+            const { GifConverter, FrameGrabber } = gifTest;
+            const { draw, frames } = FrameGrabber.prototype;
+            // Bypass lossy video decoding and supply two exact RGB captures. Swap
+            // opposite corners so the second delta contains all 256 colours too.
+            const pixels = new Uint8Array(320 * 180 * 4);
+            for (let i = 0; i < pixels.length / 4; i++) {
+                pixels.set([112 + (i & 15), 96 + ((i >> 4) & 15), 128, 255], 4 * i);
+            }
+            const next = pixels.slice();
+            next.set(pixels.subarray(-4), 0);
+            next.set(pixels.subarray(0, 4), next.length - 4);
+            const captures = [pixels, next];
+            let blob;
+            try {
+                FrameGrabber.prototype.draw = () => pixels.slice();
+                FrameGrabber.prototype.frames = async function* () {
+                    for (const [index, rgba] of captures.entries()) yield { index, rgba: rgba.slice() };
+                };
+                blob = await GifConverter.convert(sample, undefined, { range: { start: 0, end: 0.13 } });
+            } finally {
+                Object.assign(FrameGrabber.prototype, { draw, frames });
+            }
+            const decoder = new ImageDecoder({ type: 'image/gif', data: await blob.arrayBuffer() });
+            const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+            ctx.canvas.width = 320;
+            ctx.canvas.height = 180;
+            try {
+                await decoder.completed;
+                for (const [frameIndex, expected] of captures.entries()) {
+                    const { image } = await decoder.decode({ frameIndex });
+                    ctx.clearRect(0, 0, 320, 180);
+                    ctx.drawImage(image, 0, 0);
+                    image.close();
+                    const data = ctx.getImageData(0, 0, 320, 180).data;
+                    const mismatch = expected.findIndex((value, i) => data[i] !== value);
+                    if (mismatch !== -1) throw new Error(`Frame ${frameIndex}, byte ${mismatch} changed`);
+                }
+            } finally { decoder.close(); }
+        });
+    });
+
     await t.test('smaller GIF encodings preserve exact displayed pixels, frame count and delays', async () => {
         const result = await page.evaluate(async () => {
             const { createGifCore, TmdGifenc, FrameDiff, GifWriter } = gifTest;
@@ -540,7 +654,7 @@ test('Offline browser acceptance', { timeout: 120000 }, async t => {
             await input(option(page, 'maxSeconds'), 25);
             await cancel(page);
             assert.equal(await page.evaluate(() => app.storage.gifSettings.maxSeconds), 15);
-            assert.equal(await page.evaluate(() => app.storage.gifSettings.maxSide), 720);
+            assert.equal(await page.evaluate(() => app.storage.gifSettings.maxSide), 'original');
         } finally { await page.setViewportSize({ width: 1366, height: 850 }); }
     });
 
@@ -585,6 +699,7 @@ test('Offline browser acceptance', { timeout: 120000 }, async t => {
         }, pickerThreshold);
         await input(option(page, 'maxSeconds'), 25);
         await option(page, 'alwaysEdit').check();
+        await option(page, 'gifAlwaysShowSettings').check();
         await option(page, 'fps').selectOption('10');
         await option(page, 'targetBytes').selectOption(String(5 * 1024 * 1024));
         await page.locator('button.tmd-btn-save').click();

@@ -1,5 +1,5 @@
-// Synthetic 20 s, 320×180, 10 fps WebM. No files, network or real-time recording.
-function createMotionWebM() {
+// Synthetic 320×180, 10 fps WebM. No files, network or real-time recording.
+function createMotionWebM(seconds = 20) {
     const canvas = document.createElement('canvas');
     canvas.width = 320;
     canvas.height = 180;
@@ -29,7 +29,7 @@ function createMotionWebM() {
         ctx.fillStyle = '#ffc141';
         ctx.fillRect(8 + Math.abs((i * 8) % 544 - 272), 32 + Math.abs((i * 4) % 208 - 104), 32, 32);
         ctx.fillStyle = '#24d6c4';
-        ctx.fillRect(0, 174, Math.round((i + 1) * 320 / 200), 6);
+        ctx.fillRect(0, 174, Math.round((i + 1) * 320 / (seconds * 10)), 6);
 
         // An opaque, lossy WebP carries a stand-alone VP8 keyframe in its RIFF payload.
         const riff = atob(canvas.toDataURL('image/webp', 0.65).split(',')[1]);
@@ -48,13 +48,13 @@ function createMotionWebM() {
 
     const header = element(0x1a45dfa3, element(0x4282, 'webm'), element(0x4287, bytes(4)), element(0x4285, bytes(2)));
     const duration = new DataView(new ArrayBuffer(8));
-    duration.setFloat64(0, 20000);
+    duration.setFloat64(0, seconds * 1000);
     const info = element(0x1549a966, element(0x2ad7b1, uint(1000000)), element(0x4489, duration),
         element(0x4d80, 'fixture'), element(0x5741, 'fixture'));
     const tracks = element(0x1654ae6b, element(0xae, element(0xd7, bytes(1)), element(0x73c5, bytes(1)),
         element(0x83, bytes(1)), element(0x86, 'V_VP8'), element(0x23e383, uint(100000000)),
         element(0xe0, element(0xb0, uint(canvas.width)), element(0xba, uint(canvas.height)))));
-    const clusters = Array.from({ length: 20 }, (_, s) => element(0x1f43b675, element(0xe7, uint(s * 1000)),
+    const clusters = Array.from({ length: seconds }, (_, s) => element(0x1f43b675, element(0xe7, uint(s * 1000)),
         ...Array.from({ length: 10 }, (_, i) => frame(s * 10 + i))));
 
     // One seek point per second. Fixed-width offsets keep the index size stable.

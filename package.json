@@ -1,10 +1,11 @@
 {
   "name": "twitter-media-downloader",
-  "version": "0.3.22",
+  "version": "0.3.23",
   "private": true,
   "scripts": {
     "check": "node --check script.js",
-    "test": "node tests/download.test.cjs",
+    "test": "node tests/download.test.cjs && node tests/ios.test.cjs && node tests/ios.mp4.test.cjs && node tests/ios.local.test.cjs",
+    "test:ios:live": "node tests/ios.live.cjs",
     "test:browser": "node tests/browser.test.cjs",
     "verify": "npm run check && npm test && npm run test:browser"
   },

@@ -3,3 +3,7 @@
 
 # Browser regression tests (development only).
 node_modules/
+
+# Keep live X samples and Python bytecode out of the repository.
+tests/ios.live.local.json
+__pycache__/

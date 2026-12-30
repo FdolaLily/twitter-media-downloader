@@ -103,8 +103,38 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
             assert.throws(() => GifConverter.validateRange({ start: 5, end: range.end + .01 }, 180, maxSeconds), e => e.code === 'TOO_LONG');
         }
     });
+    await check('GIF defaults preserve source dimensions and disable dithering and tolerant differences', async () => {
+        sandbox.GM_getValue = async (key, fallback) => fallback;
+        const store = new TwitterMediaDownloaderApp().storage;
+        await store.init();
+        for (const settings of [GifPreferences.normalize(), store.gifSettings]) {
+            assert.equal(settings.maxSide, 'original');
+            assert.equal(settings.fps, 20);
+            assert.equal(settings.sourceQuality, 'highest');
+            assert.equal(settings.compression, 'off');
+            assert.equal(settings.dither, false);
+            assert.equal(settings.gifAlwaysShowSettings, false);
+        }
+    });
+    await check('all 256 nearby colours survive palette mapping exactly without dithering', async () => {
+        const core = createGifCore(TmdGifenc);
+        const width = 16, height = 16;
+        // Many distinct colours here share the same RGB565 cell.
+        const rgba = new Uint8Array(width * height * 4);
+        for (let i = 0; i < width * height; i++) {
+            rgba.set([112 + (i % width), 96 + Math.floor(i / width), 128, 255], i * 4);
+        }
+        const config = core.buildPalette({ frames: [rgba.buffer], width, height, spread: 0 });
+        core.configure(config);
+        const { indices, local } = core.mapFrame({ width, height, rgba: rgba.buffer });
+        const palette = local || config.palette;
+        assert.equal(indices.length, width * height);
+        for (let i = 0; i < indices.length; i++) {
+            assert.deepEqual([...palette[indices[i]]], [...rgba.subarray(i * 4, i * 4 + 3)], 'pixel ' + i);
+        }
+    });
     await check('automatic dithering targets smooth gradients while explicit choices override detection', async () => {
-        assert.equal(GifPreferences.normalize().dither, 'auto');
+        assert.equal(GifPreferences.normalize({ dither: 'auto' }).dither, 'auto');
         const core = createGifCore(TmdGifenc);
         const rgba = new Uint8Array(256 * 256 * 4).fill(255);
         const spreadFor = spread => core.buildPalette({ frames: [rgba.buffer], width: 256, height: 256, spread }).spread;
@@ -130,7 +160,8 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         assert.equal(store.gifSettings.compression, 'strong');
         assert.equal(store.gifSettings.downloadAll, false);
         const settings = { maxSeconds: 28, maxSide: 960, fps: 30, targetBytes: 5 * 1024 * 1024,
-            sourceQuality: 'highest', compression: 'light', dither: false, alwaysEdit: true, downloadAll: true };
+            sourceQuality: 'quality', compression: 'light', dither: 'auto', alwaysEdit: true, downloadAll: true,
+            gifAlwaysShowSettings: true };
         await store.saveGifSettings(settings);
         const reloaded = new TwitterMediaDownloaderApp().storage;
         await reloaded.init();
@@ -339,8 +370,8 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
     }
     const fakeVideo = new FakeVideo();
     const sampledTimes = [];
-    const context = { drawImage() { sampledTimes.push(fakeVideo.currentTime); }, getImageData() {
-        const rgba = new Uint8ClampedArray(4 * 2 * 4);
+    const context = { drawImage() { sampledTimes.push(fakeVideo.currentTime); }, getImageData(x, y, width, height) {
+        const rgba = new Uint8ClampedArray(width * height * 4);
         for (let i = 0; i < rgba.length; i += 4) { rgba[i] = Math.round(fakeVideo.currentTime * 127) % 256; rgba[i+2] = 255-rgba[i]; rgba[i+3] = 255; }
         return { data: rgba };
     } };
@@ -373,7 +404,7 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         fakeVideo.duration = 1;
     });
     await check('short-video editing can be cancelled, then saved settings apply to that same clip', async () => {
-        const settings = GifPreferences.normalize({ maxSeconds: 25, alwaysEdit: true, downloadAll: true });
+        const settings = GifPreferences.normalize({ maxSeconds: 25, alwaysEdit: true, downloadAll: true, gifAlwaysShowSettings: true });
         const writes = [];
         sandbox.GM_setValue = async (key, value) => writes.push([key, value]);
         const { app, tasks } = await plan([media('video', 'v')], { videoGif: true }, settings);
@@ -390,7 +421,7 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
             app.ui.editGifRange = source => {
                 assert.equal(source.maxSeconds, 25);
                 assert.equal(source.settings.fps, 20);
-                return { start: 2, end: 20, settings: { ...selected, downloadAll: false } };
+                return { start: 2, end: 20, settings: { ...selected, downloadAll: false, gifAlwaysShowSettings: false } };
             };
             // Alternate black and white so every sampled frame must remain distinct.
             const frames = [0, 255].map(v => new Uint8ClampedArray(Array(8).fill([v, v, v, 255]).flat()));
@@ -466,7 +497,10 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
             } });
             assert.equal(dialogs, 1);
             assertGifAnimation(Buffer.from(await blob.arrayBuffer()), 10, 1000);
-            const dimensions = GifConverter.profiles({ videoWidth: 1920, videoHeight: 1080 });
+            const source = { videoWidth: 1920, videoHeight: 1080 };
+            const [original] = GifConverter.profiles(source);
+            assert.deepEqual([original.width, original.height, original.fps], [1920, 1080, 15]);
+            const dimensions = GifConverter.profiles(source, { maxSide: 640 });
             assert.deepEqual(Array.from(dimensions, p => [p.width, p.height, p.fps]), [[640,360,15],[480,270,12],[320,180,10]]);
             const [portrait] = GifConverter.profiles({ videoWidth: 1080, videoHeight: 1920 }, { maxSide: 960, fps: 30 });
             assert.deepEqual([portrait.width, portrait.height, portrait.fps], [540, 960, 30]);
@@ -634,6 +668,68 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
     sandbox.setTimeout = (callback, ms, ...args) => ms === 60000
         ? cleanupJobs.push(callback) : setTimeout(callback, ms, ...args);
     sandbox.GM_download = () => assert.fail('Downloads must use Blob URLs');
+    await check('always showing settings lets small animations and short videos export a lower resolution', async () => {
+        const { videoWidth, videoHeight, duration } = fakeVideo;
+        const previousFetch = sandbox.fetch;
+        Object.assign(fakeVideo, { videoWidth: 320, videoHeight: 180, duration: 0.2 });
+        sandbox.fetch = async () => new Response(new Blob(['mock-mp4'], { type: 'video/mp4' }));
+        try {
+            for (const type of ['animated_gif', 'video']) {
+                const videoGif = type === 'video';
+                const { app, tasks } = await plan([media(type, 'clip')], { videoGif }, {
+                    gifAlwaysShowSettings: true, targetBytes: 5 * 1024 * 1024
+                });
+                const prompts = [], saves = [];
+                onSave = task => saves.push(task.url);
+                app.ui.chooseMediaSize = ({ kind, choices }) => {
+                    prompts.push(kind);
+                    assert.ok(choices[0].bytes < MediaSize.threshold);
+                    assert.equal(choices[0].fps, videoGif ? 20 : 15);
+                    assert.deepEqual(Array.from(choices, p => [p.width, p.height]), [[320, 180], [240, 135], [160, 90]]);
+                    return choices[2].id;
+                };
+                await new DownloadQueue().start(tasks[0]);
+                assert.deepEqual(prompts, ['GIF']);
+                assert.equal(saves.length, 1);
+                const bytes = Buffer.from(await (await fetch(saves[0])).arrayBuffer());
+                assert.deepEqual([bytes.readUInt16LE(6), bytes.readUInt16LE(8)], [160, 90]);
+                assertGifAnimation(bytes, videoGif ? 4 : 3, 200);
+            }
+        } finally {
+            Object.assign(fakeVideo, { videoWidth, videoHeight, duration });
+            sandbox.fetch = previousFetch;
+        }
+    });
+    await check('small native GIFs preserve original bytes with or without the picker, and cancellation saves nothing', async () => {
+        const source = media('animated_gif', 'native');
+        source.video_info.variants.push({ content_type: 'image/gif', url: 'https://video.twimg.com/native.gif' });
+        const previousFetch = sandbox.fetch;
+        sandbox.fetch = async () => new Response(originalGif);
+        try {
+            for (const [enabled, selection] of [[false, 'original'], [true, 'original'], [true, null]]) {
+                const { app, tasks, history, statuses } = await plan([source], {}, { gifAlwaysShowSettings: enabled });
+                const prompts = [], saves = [];
+                onSave = task => saves.push(task.url);
+                app.ui.chooseMediaSize = ({ kind, choices }) => {
+                    prompts.push(kind);
+                    assert.equal(choices[0].id, 'original');
+                    assert.equal(choices[0].bytes, originalGif.size);
+                    return selection;
+                };
+                await new DownloadQueue().start(tasks[0]);
+                assert.deepEqual(prompts, enabled ? ['GIF'] : []);
+                if (selection === null) {
+                    assert.equal(statuses.at(-1), 'download');
+                    assert.equal(history.length, 0);
+                    assert.equal(saves.length, 0);
+                } else {
+                    assert.equal(saves.length, 1);
+                    const saved = Buffer.from(await (await fetch(saves[0])).arrayBuffer());
+                    assert.deepEqual(saved, Buffer.from(await originalGif.arrayBuffer()));
+                }
+            }
+        } finally { sandbox.fetch = previousFetch; }
+    });
     await check('confirmed edits skip estimated and actual size prompts through download; direct conversions still ask', async () => {
         const threshold = MediaSize.threshold, getImageData = context.getImageData;
         const colors = [0, 255].map(v => new Uint8ClampedArray(Array(8).fill([v, v, v, 255]).flat()));
@@ -657,7 +753,7 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
                 onSave = task => saves.push(task.url);
                 await new DownloadQueue(chooseSize).start({
                     gif: true, url: 'edited', name: 'edited.gif',
-                    gifOptions: { requireVideo: true, alwaysEdit: true, fps: 10, chooseSize,
+                    gifOptions: { requireVideo: true, alwaysEdit: true, gifAlwaysShowSettings: true, fps: 10, chooseSize,
                         editRange: () => ({ start: 0, end: 4, settings: { fps: 30 } }) },
                     onload() {}, onerror: error => assert.fail(error.message)
                 });
@@ -791,7 +887,7 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
             assert.equal(conversions, 2);
         } finally { GifConverter.convert = savedConvert; }
     });
-    await check('video GIF source quality selects a suitable rendition without changing MP4 or animated GIF behavior', async () => {
+    await check('GIFs default to the highest bitrate and can retry oversized sources without changing MP4 downloads', async () => {
         const variants = [
             {url:'https://video.twimg.com/1080x1920/large.mp4',bitrate:8000},
             {url:'https://video.twimg.com/720x1280/quality.mp4',bitrate:4000},
@@ -819,14 +915,15 @@ function assertGifAnimation(bytes, expectedFrames, expectedDuration) {
         };
         try {
             await new DownloadQueue().start(planned.tasks[0]);
-            assert.deepEqual(attempts, ['quality.mp4', 'fit-high.mp4']);
+            assert.deepEqual(attempts, ['large.mp4', 'quality.mp4']);
             assert.equal(saved, 1);
         } finally { GifConverter.convert = savedConvert; }
         const animated = { ...video, type: 'animated_gif' };
         const { tasks } = await plan([video, animated], {}, { sourceQuality: 'highest', maxSeconds: 1, targetBytes: 5242880, downloadAll: true });
         assert.match(tasks[0].url, /large/);
         assert.equal(tasks[0].gif, false);
-        assert.match(tasks[1].url, /fit-high/);
+        assert.match(tasks[1].url, /large/);
+        assert.match(tasks[1].gifFallbacks[0], /quality/);
         assert.equal(tasks[1].gifOptions.maxSeconds, undefined);
         assert.ok(!tasks[1].gifOptions.targetBytes);
     });
