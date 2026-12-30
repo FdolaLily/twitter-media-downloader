@@ -8,7 +8,8 @@
 - `tests/download.test.cjs`：使用 Node.js 内置测试设施与浏览器 API 模拟的回归检查。
 - `tests/browser.test.cjs` 与 `tests/fixtures/motion.js`：独立浏览器交互与编号样片的逐帧导出验收。
 - `package.json`：版本与检查命令；运行检查需要 Node.js 20 或更高版本。
-- `README.md`：安装、行为约定、验证方法及已知限制。
+- `README.md` 提供最新下载与安装入口，`docs/usage.md` 和 `docs/development.md` 详述用法、验收与发布。
+- `.github/workflows/release.yml` 仅在推送新版标签时发布，手动运行只验证。保持两端附件名稳定，`scripts/release.py` 仅复用已核对的同一工作流签名。更新动作后先更换签名基准和摘要。
 - `PRODUCT.md`：裁剪预览的交互和可访问性原则。
 - iOS 仅直连 X。原图、原生 GIF 直接保存，动图自动转 GIF，普通视频按帖选 MP4 或 GIF。转换上限 120 秒、100 MiB。超过 10 MiB 的 MP4 至多列三档，GIF 编码超过 10 MiB 即暂停选档，确认后重新读取源视频，按所选上限保帧保时长。
 - `ios/build.py` 生成 v9.3 工作流，脚本与书签均名为 X-Media-v9。无输入运行设置书签。分享链接按帖去重。首次传 ID，后台脚本不弹窗，原生菜单按需回传临时标识和序号，30 分钟过期。禁止跨应用传媒体 URL、源码或 Base64 文件。按安全文件名从本机统一存相簿，见 `ios/安装说明.txt`。

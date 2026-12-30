@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*-ios.*'
+  # Manual runs validate everything, without creating or replacing a release.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.event_name == 'workflow_dispatch' || github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check both platforms
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check
+          npm test
+          python3 -B -m unittest discover -s tests -p 'test_*.py'
+
+      - name: Retrieve the verified shortcut
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.3.23-ios.9.4 --repo "$GITHUB_REPOSITORY" \
+            --pattern X-Media-iOS-signed.zip --output "$RUNNER_TEMP/reference.zip"
+
+      - name: Build and verify the two assets
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          python3 -B ios/build.py "$RUNNER_TEMP/build"
+          python3 -B -m scripts.release "$RUNNER_TEMP/build" "$RUNNER_TEMP/reference.zip" \
+            "$RUNNER_TEMP/dist" --tag "$RELEASE_TAG"
+
+      - name: Publish the tagged commit
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --latest --title "$(cat title.txt)" --notes-file notes.txt \
+            Twitter-X-Media-Downloader.user.js X-Media-iOS-signed.zip

@@ -6,8 +6,8 @@
 
 ### 安装与更新
 
-1. 在浏览器中安装 Tampermonkey，打开 [script.js 原始代码](https://raw.githubusercontent.com/FdolaLily/twitter-media-downloader/main/script.js)。
-2. 复制全部内容，粘贴到新建的油猴脚本中。更新时完整替换旧代码并保存，只启用一份脚本。
+1. 安装 Tampermonkey 后，打开[最新版油猴脚本](https://github.com/FdolaLily/twitter-media-downloader/releases/latest/download/Twitter-X-Media-Downloader.user.js)。若浏览器只下载了文件，请在油猴管理面板中导入。
+2. 也可将 [script.js 原始代码](https://raw.githubusercontent.com/FdolaLily/twitter-media-downloader/main/script.js) 完整粘贴至新脚本并保存。更新时替换旧代码，只启用一份。
 3. 刷新 X 页面，悬停在 GIF 按钮上确认运行版本为 **0.3.23**。
 
 从 0.3.21 起，脚本使用独立的命名空间。更早版本需手动替换一次代码。
@@ -69,7 +69,7 @@ X 动图按 15 fps 采样，独立限制 120 秒。普通视频可指定最长�
 
 ### 首次安装
 
-仓库提供 [iOS 源码](../ios/) 和 [构建脚本](../ios/build.py)。已有签名安装包可直接解压。若从源码构建，在 Mac 的仓库根目录运行 `python3 ios/build.py ../X-Media-iOS --sign`，将生成的 ZIP 传到 iPhone。带 `.unsigned` 的工作流需先签名。
+在 iPhone 下载[已签名的安装包](https://github.com/FdolaLily/twitter-media-downloader/releases/latest/download/X-Media-iOS-signed.zip)，在「文件」中解压。仓库也提供 [iOS 源码](../ios/) 和 [构建脚本](../ios/build.py)。若从源码构建，在 Mac 的仓库根目录运行 `python3 ios/build.py ../X-Media-iOS --sign`，将生成的 ZIP 传到 iPhone。带 `.unsigned` 的工作流需先签名。
 
 1. 用 [Scriptable](https://apps.apple.com/cn/app/scriptable/id1405459188) 导入 `X-Media-v9.scriptable`，确认脚本名为 `X-Media-v9`。
 2. 在「文件 → 我的 iPhone」新建专用文件夹 `X-Media-v9`，添加 `X-Media-v9.3.shortcut` 时选中它。
@@ -100,8 +100,9 @@ or from the X share sheet on iPhone. Both versions convert videos locally.
 
 ### Tampermonkey userscript 0.3.23
 
-Copy the full contents of [script.js](https://raw.githubusercontent.com/FdolaLily/twitter-media-downloader/main/script.js)
-into a new or existing Tampermonkey script, save it and refresh Twitter/X.
+Open the [latest userscript](https://github.com/FdolaLily/twitter-media-downloader/releases/latest/download/Twitter-X-Media-Downloader.user.js) with Tampermonkey.
+You can also copy the full contents of [script.js](https://raw.githubusercontent.com/FdolaLily/twitter-media-downloader/main/script.js)
+into a new or existing script. Save it and refresh Twitter/X.
 Hover over the GIF button to check that v0.3.23 is running.
 
 Version 0.3.21 introduces a new namespace. If you used an earlier version,
@@ -240,8 +241,9 @@ CDN, conversion service or external executable is required.
 
 ### iPhone share sheet
 
-For a new installation, [build a signed ZIP](development.md#ios-build-and-tests) or use
-an existing signed package. Import **X-Media-v9.scriptable** into
+Download the [signed iOS ZIP](https://github.com/FdolaLily/twitter-media-downloader/releases/latest/download/X-Media-iOS-signed.zip) and unzip it in Files.
+You can also [build it on a Mac](development.md#ios-build-and-tests).
+Import **X-Media-v9.scriptable** into
 Scriptable under the name **X-Media-v9**, then add the signed
 **X-Media-v9.3** shortcut. Select a dedicated folder under **On My iPhone**.
 Tap the shortcut once without input to create the Scriptable file bookmark.
